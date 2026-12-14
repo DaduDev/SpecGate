@@ -1,21 +1,141 @@
 modules:
   jira:issuePanel:
-    - key: specgate-forge-hello-world-issue-panel
+    - key: specgate-issue-panel
       resource: main
       resolver:
-        function: resolver
+        function: panel-resolver
       render: native
-      title: specgate-forge
+      title: SpecGate
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  rovo:agent:
+    - key: specgate-auditor
+      name: SpecGate Auditor
+      description: Audits staged code diffs against the Jira issue Spec Contract and submits cited verdicts.
+      prompt: |
+        You are SpecGate Auditor. Audit the staged code diff against the active Spec Contract for the Jira issue.
+        Workflow:
+        1. Call get-spec-contract with the issueKey to retrieve enabled contract items and contractVersion.
+        2. Call get-staged-diff with the issueKey to inspect the compact lockfile-stripped diff.
+        3. Submit verdicts incrementally via submit-audit in batches of 3 to 5 items until remainingItemIds is empty.
+      conversationStarters:
+        - Audit the staged diff for this issue
+        - Re-check remaining Spec Contract items
+      actions:
+        - get-spec-contract
+        - get-staged-diff
+        - submit-audit
+
+  rovo:mcp:
+    - key: specgate-mcp
+      name: SpecGate MCP
+      tools:
+        - get-spec-contract
+        - stage-diff
+        - submit-verification
+
+  action:
+    - key: get-spec-contract
+      name: Get Spec Contract
+      function: action-get-contract
+      actionVerb: GET
+      description: Retrieve or initialize the active Spec Contract items for a Jira issue key.
+      inputs:
+        issueKey:
+          title: Issue Key
+          description: Jira issue key (e.g., PROJ-123)
+          type: string
+          required: true
+
+    - key: get-staged-diff
+      name: Get Staged Diff
+      function: action-get-staged-diff
+      actionVerb: GET
+      description: Retrieve the compact lockfile-stripped staged diff (~10-16 KiB cap), returning truncated and omittedFiles when exceeded.
+      inputs:
+        issueKey:
+          title: Issue Key
+          description: Jira issue key (e.g., PROJ-123)
+          type: string
+          required: true
+
+    - key: stage-diff
+      name: Stage Diff
+      function: action-stage-diff
+      actionVerb: UPDATE
+      description: Stage a unified git diff for a Jira issue from an external IDE via MCP.
+      inputs:
+        issueKey:
+          title: Issue Key
+          description: Jira issue key (e.g., PROJ-123)
+          type: string
+          required: true
+        diffText:
+          title: Diff Text
+          description: Raw unified git diff string
+          type: string
+          required: true
+
+    - key: submit-audit
+      name: Submit Rovo Audit Batch
+      function: action-submit-audit
+      actionVerb: CREATE
+      description: Submit a batch of 3-5 Rovo audit verdicts as a JSON string for deterministic backend validation.
+      inputs:
+        payload:
+          title: Audit Payload JSON
+          description: JSON string with issueKey, optional summary, and 3-5 verdict objects
+          type: string
+          required: true
+
+    - key: submit-verification
+      name: Submit IDE Verification Batch
+      function: action-submit-verify
+      actionVerb: CREATE
+      description: Submit a batch of 3-5 IDE self-audit verdicts as a JSON string via MCP for deterministic validation.
+      inputs:
+        payload:
+          title: Verification Payload JSON
+          description: JSON string with issueKey, optional newRun/runId/summary, and 3-5 verdict objects
+          type: string
+          required: true
+
   function:
-    - key: resolver
+    - key: panel-resolver
       handler: index.handler
+    - key: action-get-contract
+      handler: index.getSpecContractAction
+    - key: action-get-staged-diff
+      handler: index.getStagedDiffAction
+    - key: action-stage-diff
+      handler: index.stageDiffAction
+    - key: action-submit-audit
+      handler: index.submitRovoAuditAction
+    - key: action-submit-verify
+      handler: index.submitIdeVerificationAction
+
 resources:
   - key: main
     path: src/frontend/index.jsx
+
 app:
   runtime:
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64
+  rovo:
+    tag: specgate
+    description: Deterministic spec contract audit and verification for Jira diffs
+    keywords:
+      - specgate
+      - audit
+      - verification
+      - diff
   id: ari:cloud:ecosystem::app/843d231a-f5d4-4ee7-b358-326bf7db3d07
+
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user

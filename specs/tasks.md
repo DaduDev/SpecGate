@@ -23,7 +23,7 @@
 
 ## Phase 1: Platform Spike (Time-box: 1 Day — Dec 14–15)
 
-- [ ] **1.1 [P0] Verify ESM (`"type": "module"` vs `.mjs`), ESLint, and `rovo:mcp` / `app.rovo` manifest lint (`<= 30m`)**
+- [x] **1.1 [P0] Verify ESM (`"type": "module"` vs `.mjs`), ESLint, and `rovo:mcp` / `app.rovo` manifest lint (`<= 30m`)**
   - **Files:** `specgate-forge/package.json`, `specgate-forge/manifest.yml`
   - **Spec:** Constitution §5, §6; UNVERIFIED `U1`, `U6`
   - **Verification:** `Set-Location specgate-forge; node --test --help; npm run lint; forge lint`

@@ -1,17 +1,52 @@
-import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Text } from '@forge/react';
+import React, { useCallback, useEffect, useState } from 'react';
+import ForgeReconciler, {
+  Button,
+  Heading,
+  Lozenge,
+  SectionMessage,
+  Stack,
+  Text,
+} from '@forge/react';
 import { invoke } from '@forge/bridge';
 
 const App = () => {
-  const [data, setData] = useState(null);
-  useEffect(() => {
-    invoke('getText', { example: 'my-invoke-variable' }).then(setData);
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState(null);
+
+  const loadStatus = useCallback(() => {
+    setError(null);
+    invoke('getSpikeStatus')
+      .then(setStatus)
+      .catch((err) => setError(err?.message || 'Failed to load Spike 1.1 status'));
   }, []);
+
+  useEffect(() => {
+    loadStatus();
+  }, [loadStatus]);
+
   return (
-    <>
-      <Text>Hello world!</Text>
-      <Text>{data ? data : 'Loading...'}</Text>
-    </>
+    <Stack space="space.150">
+      <Heading size="medium">SpecGate</Heading>
+      <Text>
+        Platform Spike 1.1 status:{' '}
+        <Lozenge appearance={status?.ok ? 'success' : 'inprogress'}>
+          {status?.ok ? 'Connected' : 'Loading'}
+        </Lozenge>
+      </Text>
+      {status && (
+        <Text>
+          Issue: {status.issueKey} | Spike: {status.spike}
+        </Text>
+      )}
+      {error && (
+        <SectionMessage appearance="error" title="Resolver Error">
+          <Text>{error}</Text>
+        </SectionMessage>
+      )}
+      <Button appearance="default" onClick={loadStatus}>
+        Refresh
+      </Button>
+    </Stack>
   );
 };
 
