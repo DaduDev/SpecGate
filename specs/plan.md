@@ -28,10 +28,10 @@
 
 | ID | Unverified Item | Why It Matters | Phase 1 Spike Task |
 | :--- | :--- | :--- | :--- |
-| **U1** | **`app.rovo` metadata vs `@forge/cli@16.1.0` schema** | Docs state `app.rovo` (`tag`, `description`, `keywords`) is required for `rovo:mcp` starting Jan 5, 2027, but `@forge/cli@16.1.0`'s `AppSchema` has `additionalProperties: false` and omits `rovo`. | **Spike 1.1**: Test `forge lint` & `forge deploy` with `rovo:mcp` without `app.rovo` (and test whether CLI supports `app.rovo` or rejects it). |
+| **U1** | **`app.rovo` metadata vs `@forge/cli@16.1.0` schema** | Docs state `app.rovo` (`tag`, `description`, `keywords`) is required for `rovo:mcp` starting Jan 5, 2027, yet `@forge/cli@16.1.0`'s `AppSchema` has `additionalProperties: false` and omits `rovo`. **`app.rovo` stays omitted unless Spike 1.1 `forge lint` explicitly requires it.** | **Spike 1.1**: Test `forge lint` & `forge deploy` with `rovo:mcp` without `app.rovo`; add `app.rovo` only if `forge lint` explicitly requires it. |
 | **U2** | **Rovo `action` payload & response limits + `rovo.open` on dev site** | Need to confirm `rovo.isEnabled()` & `rovo.open()` actually trigger `SpecGate Auditor` in Jira on the dev site, and verify `action` response limits with 16 KiB diff chunks. | **Spike 1.2**: Deploy minimal `rovo:agent` + `action`, invoke via `rovo.open()` on Jira dev site, measure round-trip and response truncation. |
 | **U3** | **`context.issueKey`, `context.accountId` & `asUser()` consent in `rovo:mcp`** | Docs warn third-party MCP `asUser()` calls can fail without a Connected-apps consent entry for that user, and `requestTeamworkGraph` only supports `asUser()`. Must verify `context` fields and `asUser()` vs `asApp()` behavior on Jira Cloud. | **Spike 1.3 & 1.5**: Log sanitized `payload.context` keys in `action` handler from Rovo Agent and external MCP client; test `asUser()` vs `asApp()` read fallback. |
-| **U4** | **Multi-product `app.compatibility` + Developer Console distribution link & `requestConfluence`** | Docs note Marketplace paid-app restrictions on multi-product listings; must verify whether Developer Console distribution links (for Hackathon judges) and `api.asUser().requestConfluence(...)` work cleanly with `jira.required: true, confluence.required: false` on a Jira-installed site (and whether classic vs granular Confluence scopes are preferred by `forge lint`). | **Spike 1.4**: Test `app.compatibility` + Confluence scopes through `forge lint`, `forge deploy`, `forge install --upgrade`, distribution link generation, and a live `requestConfluence` call. |
+| **U4** | **Multi-product `app.compatibility`, Confluence v2 body & Developer Console sharing** | `app.compatibility` paid-only restriction applies only to Marketplace listings (not Developer Console sharing), **but** `compatibility` cannot be removed after deploy and requires judges to connect Confluence in addition to Jira. Must verify Confluence REST v2 (`GET /wiki/api/v2/pages/{id}?body-format=storage`) returns non-empty body content with `read:page:confluence` alongside `search:confluence` for CQL, and confirm graceful Jira-only degradation when Confluence is not connected. | **Spike 1.4**: Test `app.compatibility` + `read:page:confluence` + `search:confluence` via `forge lint`, `forge deploy`, `forge install --upgrade`, distribution link, `GET /wiki/api/v2/pages/{id}?body-format=storage` (verify non-empty storage body), and `GET /wiki/rest/api/search` (CQL). |
 | **U5** | **`requestTeamworkGraph` availability & exact curated GraphQL query** | `requestTeamworkGraph` is Preview and raw `cypherQuery` is restricted; must verify on the dev site's GraphiQL (`/gateway/api/graphql/twg`) which curated query resolves Jira-issue -> Confluence-page relationships. | **Spike 1.5**: Probe `api.asUser().requestTeamworkGraph` in a spike resolver and inspect available schema fields on the dev site. |
 | **U6** | **`"type": "module"` + `@forge/kvs` `BEGINS_WITH` in `nodejs24.x` bundler** | Verify `package.json` `"type": "module"` (or `.mjs` in `src/core/`) works simultaneously with `node --test`, `npm run lint`, and `forge deploy`, and confirm `kvs.query().where('key', { condition: 'BEGINS_WITH', ... })` returns all per-item verdict keys accurately. | **Spike 1.1 & 1.6**: Run `node --test`, `npm run lint`, and a KVS prefix query spike on deployed dev environment. |
 
@@ -40,8 +40,8 @@
 ## 2. Draft `manifest.yml` (Minimal Scopes, Pure Forge)
 
 > **Constitution Check:** Zero `permissions.external.fetch`, zero `@forge/llm`, zero external servers.  
-> **Note on `app.rovo`:** Omitted in initial draft until Spike 1.1 verifies whether `@forge/cli@16.1.0` accepts or rejects `app.rovo` (`manifest-schema.json` currently sets `additionalProperties: false` on `AppSchema`).  
-> **Note on `compatibility`:** Declared for Confluence REST/CQL access from the Jira-installed app; if Spike 1.4 reveals distribution-link restrictions, fallback is documented in Phase 1.
+> **Note on `app.rovo`:** `app.rovo` stays omitted unless Spike 1.1 `forge lint` explicitly requires it (`@forge/cli@16.1.0` `manifest-schema.json` currently sets `additionalProperties: false` on `AppSchema` without `rovo`).  
+> **Note on `compatibility` & P0 Graceful Degradation:** `app.compatibility` (`jira.required: true`, `confluence.required: false`) paid-only restriction applies only to Marketplace listings, not Developer Console sharing. However, once deployed `compatibility` cannot be removed and requires judges to connect Confluence in addition to Jira. **P0 Requirement:** If `requestConfluence` fails (e.g., judge installed Jira-only without connecting Confluence), the backend and UI panel MUST degrade gracefully to Jira-only extraction + manual editing with a clear non-blocking banner.
 
 ```yaml
 modules:
@@ -294,21 +294,23 @@ buildOrRefreshContract(issueKey)
   │         (sourceType: 'jira_issue')
   │
   ├─► [P0] Extract explicit Confluence page IDs from Jira remoteLinks
-  │         └─► Confluence Client: fetch page storage/view body (sourceType: 'confluence_explicit')
+  │         └─► Confluence Client: GET /wiki/api/v2/pages/{id}?body-format=storage (sourceType: 'confluence_explicit')
+  │               └─► If requestConfluence fails (e.g., Jira-only install / Confluence unconnected):
+  │                     degrade gracefully to Jira-only + manual edit, set non-blocking UI banner, discoveryMode = 'explicit_only'
   │
   ├─► [P2] Teamwork Graph Client (api.asUser().requestTeamworkGraph)
   │         ├─► Success & non-empty related Confluence pages not in explicit list:
-  │         │     fetch page bodies (sourceType: 'confluence_teamwork_graph')
+  │         │     fetch page bodies via ?body-format=storage (sourceType: 'confluence_teamwork_graph')
   │         │     discoveryMode = 'teamwork_graph'
   │         └─► Error, missing scope, or empty result:
   │               │
   │               ▼
   │         [P1] Confluence CQL Fallback (/wiki/rest/api/search?cql=...)
   │               ├─► Hits found (deduped against explicit IDs, top 3 pages):
-  │               │     fetch page bodies (sourceType: 'confluence_cql')
+  │               │     fetch page bodies via ?body-format=storage (sourceType: 'confluence_cql')
   │               │     discoveryMode = 'fallback_cql'
   │               └─► Zero hits / Confluence unavailable:
-  │                     discoveryMode = 'explicit_only'
+  │                     discoveryMode = 'explicit_only' (with non-blocking banner if requestConfluence failed)
   │
   └─► [P0] src/core/contractParser.extractContract(sources)
             (headings/labels/ADR mapping, ADR Consequences enabled=false, 15-item active cap)

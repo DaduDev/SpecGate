@@ -9,7 +9,7 @@ This document codifies the immutable architectural, platform, security, and proc
 - SpecGate MUST execute exclusively within the Atlassian Forge platform (`Runs on Atlassian` eligible).
 - **Zero external servers**: No self-hosted backends, proxies, webhooks to external infrastructure, or third-party databases.
 - **Zero external egress**: `manifest.yml` MUST NOT declare `permissions.external.fetch` (nor any external network egress permissions).
-- **Zero Forge LLM API calls**: SpecGate MUST NOT call `@forge/llm` or invoke external model APIs from backend resolvers or functions. All AI-assisted auditing runs natively through Atlassian Rovo (`rovo:agent` / `rovo:action`) or through an authenticated external IDE agent via Forge MCP (`rovo:mcp`).
+- **Zero Forge LLM API calls**: SpecGate MUST NOT call `@forge/llm` or invoke external model APIs from backend resolvers or functions. All AI-assisted auditing runs natively through Atlassian Rovo (`rovo:agent` / `modules.action`) or through an authenticated external IDE agent via Forge MCP (`rovo:mcp`).
 - Persistence MUST use Atlassian Forge Key-Value Storage (`@forge/kvs`) and native Jira/Confluence platform APIs.
 - Spec Contract extraction from Jira/Confluence sources MUST be 100% deterministic (heading/label/list parsing), requiring zero LLM calls.
 

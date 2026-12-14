@@ -28,7 +28,7 @@
   - **Spec:** Constitution §5, §6; UNVERIFIED `U1`, `U6`
   - **Verification:** `Set-Location specgate-forge; node --test --help; npm run lint; forge lint`
   - **Go/No-Go Gate:** `forge lint` passes with `rovo:agent`, `rovo:mcp`, `action`, and `jira:issuePanel`; `node --test` and `eslint` both accept ESM `.js` files.
-  - **Fallback Decision:** If `@forge/cli@16.1.0` rejects `app.rovo`, omit `app.rovo` until CLI upgrade; if `"type": "module"` conflicts with Forge webpack or ESLint, keep `package.json` without `"type": "module"` and use `.mjs` in `src/core/`.
+  - **Fallback Decision:** Keep `app.rovo` omitted unless `forge lint` explicitly requires it; if `"type": "module"` conflicts with Forge webpack or ESLint, keep `package.json` without `"type": "module"` and use `.mjs` in `src/core/`.
 
 - [ ] **1.2 [P0] Spike `rovo:agent` + `rovo.isEnabled()` / `rovo.open()` + 16 KiB `action` response on Jira dev site (`<= 45m`)**
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/src/index.js` (temporary spike probe, cleaned or kept minimal)
@@ -44,12 +44,12 @@
   - **Go/No-Go Gate:** Confirm whether `payload.context.issueKey` and `payload.context.accountId` are present in both channels.
   - **Fallback Decision:** Always declare `issueKey` as an explicit primitive `string` input on actions (never depend solely on `context.issueKey`), and handle missing `accountId` in MCP gracefully by falling back to CQL/explicit links.
 
-- [ ] **1.4 [P0/P1] Spike `app.compatibility` (`jira` + `confluence`), `requestConfluence` CQL, and Developer Console distribution link (`<= 45m`)**
+- [ ] **1.4 [P0/P1] Spike `app.compatibility` (`jira` + `confluence`), Confluence REST v2 (`?body-format=storage`) + CQL, and Developer Console distribution link (`<= 45m`)**
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
   - **Spec:** Spec §3.1 (`AC2`), §3.5; UNVERIFIED `U4`
-  - **Verification:** `Set-Location specgate-forge; forge lint; forge deploy -e development --non-interactive; forge install --upgrade --site <dev-site> --product jira -e development --non-interactive`, test `api.asUser().requestConfluence(route\`/wiki/rest/api/search?cql=...\`)`, and check Developer Console distribution link availability.
-  - **Go/No-Go Gate:** Cross-product `requestConfluence` succeeds from Jira panel AND distribution sharing link works without Marketplace paid-listing blocker.
-  - **Fallback Decision:** If `app.compatibility` blocks distribution link or `forge install`, drop `confluence` compatibility/scopes from `manifest.yml`, update `specs/`, and scope P0/P1 spec extraction to Jira issue content + pasted/linked spec text (keeping Confluence fetch optional if permitted).
+  - **Verification:** `Set-Location specgate-forge; forge lint; forge deploy -e development --non-interactive; forge install --upgrade --site <dev-site> --product jira -e development --non-interactive` (and connect Confluence); test `GET /wiki/api/v2/pages/{id}?body-format=storage` (`read:page:confluence`) verifying non-empty storage body, test `GET /wiki/rest/api/search?cql=...` (`search:confluence`), test Jira-only failure path, and verify Developer Console distribution link (noting paid-only applies to Marketplace only, while `compatibility` cannot be removed post-deploy and requires judges to connect Confluence).
+  - **Go/No-Go Gate:** `GET /wiki/api/v2/pages/{id}?body-format=storage` returns non-empty storage body with `read:page:confluence`, `search:confluence` CQL succeeds, distribution link works, and `requestConfluence` failure degrades cleanly to Jira-only mode.
+  - **Fallback Decision:** Because `compatibility` cannot be removed after deploy, confirm compatibility posture before `production` deploy; if Confluence cannot be connected or fails at runtime on a judge's Jira-only site, the P0 graceful Jira-only degradation + non-blocking banner keeps full contract editing, diff staging, audit, and sign-off working.
 
 - [ ] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` availability & curated GraphQL query (`<= 45m`)**
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
@@ -108,7 +108,7 @@
   - **Spec:** Spec §3.1, §3.5 (`AC21`)
   - **Verification:** `Set-Location specgate-forge; npm run lint`
 
-- [ ] **3.3 [P0/P1] Implement `src/forge/clients/confluenceClient.js` (P0 explicit page read + P1 CQL fallback search) (`<= 45m`)**
+- [ ] **3.3 [P0/P1] Implement `src/forge/clients/confluenceClient.js` (P0 explicit `GET /wiki/api/v2/pages/{id}?body-format=storage` + P1 CQL fallback + graceful error return for Jira-only installs) (`<= 45m`)**
   - **Files:** `specgate-forge/src/forge/clients/confluenceClient.js`
   - **Spec:** Spec §3.1 (`AC1`, `AC2`), §4
   - **Verification:** `Set-Location specgate-forge; npm run lint`
@@ -137,7 +137,7 @@
 
 ## Phase 4: UI Kit Panel, Human Sign-Off, Demo Scenario & Judge README — Dec 19–20
 
-- [ ] **4.1 [P0] Build `ContractSection.jsx` & `DiffSection.jsx` (`render: native` UI Kit) (`<= 45m`)**
+- [ ] **4.1 [P0] Build `ContractSection.jsx` & `DiffSection.jsx` (`render: native` UI Kit, including non-blocking Confluence degradation banner) (`<= 45m`)**
   - **Files:** `specgate-forge/src/frontend/components/ContractSection.jsx`, `specgate-forge/src/frontend/components/DiffSection.jsx`
   - **Spec:** Spec §3.1 (`AC3`, `AC4` + `autoDisabledCount` notice), §3.2 (`AC5`–`AC7` + truncation notice)
   - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint`

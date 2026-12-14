@@ -190,7 +190,8 @@ Returned by all Forge actions and MCP handlers on invalid primitive/JSON/schema 
   2. SpecGate reads explicitly linked Confluence pages from the Jira issue's remote/issue links.
   3. SpecGate queries **Teamwork Graph** for related-but-unlinked specifications (Confluence pages or linked context nodes related to the issue).
   4. If Teamwork Graph is unavailable, lacks permissions, or yields no additional spec nodes, SpecGate **automatically falls back** to explicit Confluence links combined with a **Confluence CQL** search derived from the Jira issue's key/keywords, recording `discoveryMode` accordingly (`teamwork_graph` vs `fallback_cql` vs `explicit_only`).
-  5. SpecGate runs **100% deterministic extraction** (no LLM calls) across the collected sources to produce `SpecItem[]`.
+  5. **Graceful Jira-Only Degradation (P0)**: If `requestConfluence` fails (for example, a judge installed SpecGate on Jira only without connecting Confluence, or Confluence permissions are denied), SpecGate MUST NOT fail contract loading or refreshing; it MUST degrade gracefully to Jira-issue deterministic extraction + manual contract editing (`discoveryMode: 'explicit_only'`) and display a clear **non-blocking banner** in the Jira Issue Panel explaining that Confluence context could not be loaded.
+  6. SpecGate runs **100% deterministic extraction** (no LLM calls) across the collected sources to produce `SpecItem[]`.
 - The Jira Issue Panel displays the contract items grouped or labeled by category (`requirement`, `constraint`, `edge_case`, `out_of_scope`) and source provenance, along with a notice whenever `autoDisabledCount > 0`.
 - Users can add new items, edit `title`/`description`/`category`, toggle `enabled`, or delete items, and persist changes via **Save Contract**, incrementing `SpecContract.version`.
 
@@ -231,10 +232,13 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
    - **When** the SpecGate panel initializes or refreshes the contract for `PROJ-101`,
    - **Then** the Jira issue, explicit Confluence page, and Teamwork Graph-discovered Confluence page appear in `sources`, `discoveryMode` is `'teamwork_graph'`, and deterministic extraction populates `SpecItem` entries using only `requirement`, `constraint`, `edge_case`, and `out_of_scope`.
 
-2. **Automatic Fallback to Explicit Links + CQL**
+2. **Automatic Fallback to Explicit Links + CQL & Graceful Jira-Only Degradation**
    - **Given** a Jira issue `PROJ-102` where Teamwork Graph returns an error, permission denial, or empty related-node set,
    - **When** SpecGate builds or refreshes the `SpecContract`,
    - **Then** SpecGate does not fail the build; it automatically falls back to explicit Confluence links plus Confluence CQL search, sets `discoveryMode` to `'fallback_cql'` (or `'explicit_only'` if CQL returns no hits), and returns a valid `SpecContract`.
+   - **Given** a Jira-only installation where Confluence is not connected or `requestConfluence` returns an error/authorization failure,
+   - **When** SpecGate builds or refreshes the `SpecContract`,
+   - **Then** SpecGate degrades gracefully to Jira-only deterministic extraction + manual editing, returns a valid `SpecContract` (`discoveryMode: 'explicit_only'`), and renders a clear non-blocking banner in the Jira Issue Panel.
 
 3. **Deterministic Extraction, ADR `Consequences` & 15-Item Active Cap**
    - **Given** a Jira issue and linked Confluence ADR/PRD yielding 20 checkable items including 2 ADR `Consequences` bullets,
@@ -299,7 +303,7 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
   - When `rovo.isEnabled()` is `true` and both an active `SpecContract` and a `StagedDiff` exist, clicking **Audit with SpecGate Auditor** FIRST invokes a backend resolver (`start-audit-run`) to allocate a fresh `runId` bound to `(issueKey, contractVersion, diffStagedAt, origin: 'rovo')` and set it as the active run, BEFORE calling `rovo.open()` with `issueKey` and `runId` context.
   - Because `runId` is fresh, clicking **Audit with SpecGate Auditor** again after an earlier audit resets `remainingItemIds` to all active contract items instead of merging into the prior run.
 
-#### 3.3.1 `SpecGate Auditor` Agent Contract (`rovo:agent` + `rovo:action`)
+#### 3.3.1 `SpecGate Auditor` Agent Contract (`rovo:agent` + `modules.action`)
 
 - **Agent Name**: `SpecGate Auditor`
 - **Exclusive Rovo Actions** (all primitive `string` inputs):
@@ -493,6 +497,6 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
 
 | Priority | Scope | Notes |
 | :--- | :--- | :--- |
-| **P0** | `3.1` Jira-issue deterministic extraction, manual add/edit/save (AC3, AC4), ADR `Consequences` & 15-item cap, and explicit Confluence links<br>`3.2` Diff Staging (manual paste, 180 KiB storage cap, 16 KiB per-file agent cap)<br>`3.4` Deterministic Evidence Validation (verdict/category rules, separate action keys, backend-computed `lineRange`, non-trivial case-sensitive line matching, per-item KVS storage `audit:<issue>:<run>:<itemId>`)<br>`3.3` Rovo Agent Audit (`SpecGate Auditor`, `start-audit-run` fresh `runId`, **Load Demo Scenario**, permanent `"Rovo not responding?"` hint)<br>`3.5` Human Sign-Off & Jira Traceability Write-Back (AC23 stale detection, invocation-context `signedOffBy`, comment-write scope) | Core end-to-end demo and test-first slice (`src/core/` diff parser & evidence validator first). |
+| **P0** | `3.1` Jira-issue deterministic extraction, manual add/edit/save (AC3, AC4), ADR `Consequences` & 15-item cap, explicit Confluence links, and graceful Jira-only degradation with non-blocking banner when `requestConfluence` fails<br>`3.2` Diff Staging (manual paste, 180 KiB storage cap, 16 KiB per-file agent cap)<br>`3.4` Deterministic Evidence Validation (verdict/category rules, separate action keys, backend-computed `lineRange`, non-trivial case-sensitive line matching, per-item KVS storage `audit:<issue>:<run>:<itemId>`)<br>`3.3` Rovo Agent Audit (`SpecGate Auditor`, `start-audit-run` fresh `runId`, **Load Demo Scenario**, permanent `"Rovo not responding?"` hint)<br>`3.5` Human Sign-Off & Jira Traceability Write-Back (AC23 stale detection, invocation-context `signedOffBy`, comment-write scope) | Core end-to-end demo and test-first slice (`src/core/` diff parser & evidence validator first). |
 | **P1** | `3.1` Confluence CQL fallback discovery<br>`3.6` Forge MCP Exposure (`get-spec-contract`, `stage-diff`, `submit-verification`) + Jira Cloud MCP identity verification | Enables CQL discovery fallback and external IDE workflow (`ide-self-audit`). |
 | **P2** | `3.1` Teamwork Graph discovery for related-but-unlinked specs | Layers Teamwork Graph discovery on top of P0/P1 extraction and fallback. |
