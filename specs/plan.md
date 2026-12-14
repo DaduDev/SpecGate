@@ -33,7 +33,7 @@
 | **U3** | **`context.issueKey`, `context.accountId` & `asUser()` consent in `rovo:mcp`** | Docs warn third-party MCP `asUser()` calls can fail without a Connected-apps consent entry for that user, and `requestTeamworkGraph` only supports `asUser()`. **Guardrail:** Treat `issueKey` as an explicit `required: true` string input on all actions (never rely on `payload.context` for it), and default safely (`stagedBy: context?.accountId ?? 'mcp-client'`, `asApp()` read fallback if needed) when `context.accountId` is undefined during MCP calls. | **Spike 1.3**: Log sanitized `payload.context` keys in `action` handler from Rovo Agent and external MCP client; confirm explicit `issueKey` input and safe undefined `accountId` handling. |
 | **U4** | **Multi-product `app.compatibility`, Confluence v2 body & Developer Console sharing** | `app.compatibility` paid-only restriction applies only to Marketplace listings (not Developer Console sharing), **but** `compatibility` cannot be removed after deploy and requires judges to connect Confluence in addition to Jira. Must verify Confluence REST v2 (`GET /wiki/api/v2/pages/{id}?body-format=storage`) returns non-empty body content with `read:page:confluence` alongside `search:confluence` for CQL, and confirm graceful Jira-only degradation when Confluence is not connected. | **Spike 1.4**: Test `app.compatibility` + `read:page:confluence` + `search:confluence` via `forge lint`, `forge deploy`, `forge install --upgrade`, distribution link, `GET /wiki/api/v2/pages/{id}?body-format=storage` (verify non-empty storage body), and `GET /wiki/rest/api/search` (CQL). |
 | **U5** | **`requestTeamworkGraph` single-attempt availability gate** | `requestTeamworkGraph` is Preview and raw `cypherQuery` is restricted. **Guardrail:** Treat TWG in Spike 1.5 as a **strict single-attempt probe**; if it returns empty or is unavailable on the dev site, lock the fallback (explicit Confluence links + CQL) and move on without debugging TWG further. | **Spike 1.5**: Run a single-attempt `api.asUser().requestTeamworkGraph` probe in dev resolver; if empty/unavailable, lock explicit-links + CQL fallback and move on. |
-| **U6** | **Module format (`package.json`) & direct `kvs.get`/`set` + 180 KiB JSON byte check** | **Guardrails:** (1) Spike 1.1 verified `"type": "module"` in `package.json` works with `node --test` on ESM `.js` files, `npm run lint`, `forge lint`, and `forge deploy`. Note `@forge/resolver` is CJS (`exports.default`) so Forge Webpack bundles it while pure `src/core/` keeps zero `@forge/*` imports. (2) Drop KVS `BEGINS_WITH` queries in favor of direct per-issue `kvs.get`/`kvs.set` (and `batchGet`) keys unless chunking is proven necessary. (3) Measure the 180 KiB KVS cap using `Buffer.byteLength(JSON.stringify(value), 'utf8')` on the full serialized value. | **Spike 1.1 & 1.6**: Run `node --test`, `npm run lint`, `forge lint`, `forge deploy`, and verify direct `kvs.set`/`kvs.get` with `Buffer.byteLength(JSON.stringify(value), 'utf8')` <= 184,320 bytes. |
+| **U6** | **Module format (`package.json`) & direct `kvs.get`/`set` + 180 KiB JSON byte check (Module format resolved in Spike 1.1)** | **Guardrails:** (1) Spike 1.1 runtime testing on Jira Cloud proved `"type": "module"` in `package.json` breaks Forge Webpack's `@forge/resolver` CJS/ESM interop (`TypeError: out_namespaceObject is not a constructor` at runtime even though `forge lint` & `forge deploy` succeed). **Resolution:** Keep `package.json` WITHOUT `"type": "module"` and use `.mjs` in `src/core/` (`node --test`, `npm run lint`, `forge lint`, and `forge deploy` all work cleanly). (2) Drop KVS `BEGINS_WITH` queries in favor of direct per-issue `kvs.get`/`kvs.set` (and `batchGet`) keys unless chunking is proven necessary. (3) Measure the 180 KiB KVS cap using `Buffer.byteLength(JSON.stringify(value), 'utf8')` on the full serialized value. | **Spike 1.1 (Module resolved) & 1.6**: Run `node --test`, `npm run lint`, `forge lint`, `forge deploy`, and verify direct `kvs.set`/`kvs.get` with `Buffer.byteLength(JSON.stringify(value), 'utf8')` <= 184,320 bytes. |
 
 ---
 
@@ -219,24 +219,24 @@ permissions:
 ```text
 specgate-forge/
 ├── manifest.yml
-├── package.json                       # ESM setup + test script ("node --test src/core/**/*.test.js")
+├── package.json                       # No "type": "module" (preserves Forge Webpack CJS/ESM interop); test script ("node --test")
 ├── .eslintrc
 ├── src/
 │   ├── index.js                       # Thin export entrypoint for Forge resolver & action handlers
-│   ├── core/                          # PURE DOMAIN LOGIC — ZERO @forge/* IMPORTS
-│   │   ├── diffParser.js              # Parse unified diffs, strip lockfiles/binary/minified, 180 KiB & 16 KiB caps, added-line index
-│   │   ├── contractParser.js          # Deterministic heading/label/ADR extraction, inline overrides, 15-item cap, merge & ID assignment
-│   │   ├── payloadParser.js           # Strip markdown fences, JSON.parse, schema validation, retryHint builder
-│   │   ├── evidenceValidator.js       # Shared deterministic validator (verdict/category rules, >=12 char / >=6 alnum, case-sensitive line match, backend lineRange, AuditReport assembly)
-│   │   ├── traceabilityFormatter.js   # Formatted Jira traceability comment builder + stale state check
-│   │   ├── demoScenario.js            # Coherent matched sample contract + diff + audit generator for any issue
+│   ├── core/                          # PURE DOMAIN LOGIC — ZERO @forge/* IMPORTS (.mjs ESM)
+│   │   ├── diffParser.mjs             # Parse unified diffs, strip lockfiles/binary/minified, 180 KiB & 16 KiB caps, added-line index
+│   │   ├── contractParser.mjs         # Deterministic heading/label/ADR extraction, inline overrides, 15-item cap, merge & ID assignment
+│   │   ├── payloadParser.mjs          # Strip markdown fences, JSON.parse, schema validation, retryHint builder
+│   │   ├── evidenceValidator.mjs      # Shared deterministic validator (verdict/category rules, >=12 char / >=6 alnum, case-sensitive line match, backend lineRange, AuditReport assembly)
+│   │   ├── traceabilityFormatter.mjs  # Formatted Jira traceability comment builder + stale state check
+│   │   ├── demoScenario.mjs           # Coherent matched sample contract + diff + audit generator for any issue
 │   │   └── __tests__/
-│   │       ├── diffParser.test.js
-│   │       ├── contractParser.test.js
-│   │       ├── payloadParser.test.js
-│   │       ├── evidenceValidator.test.js
-│   │       ├── traceabilityFormatter.test.js
-│   │       └── demoScenario.test.js
+│   │       ├── diffParser.test.mjs
+│   │       ├── contractParser.test.mjs
+│   │       ├── payloadParser.test.mjs
+│   │       ├── evidenceValidator.test.mjs
+│   │       ├── traceabilityFormatter.test.mjs
+│   │       └── demoScenario.test.mjs
 │   ├── forge/                         # THIN RUNTIME GLUE — Forge APIs, KVS, Resolvers, Actions
 │   │   ├── storage/
 │   │   │   └── kvsStore.js            # @forge/kvs wrapper using direct kvs.get/set/batchGet keys (no BEGINS_WITH queries) & Buffer.byteLength JSON cap check
@@ -327,10 +327,10 @@ Because Rovo Agent execution (`rovo.open()`) and external MCP client calls (`sta
 ## 7. Test Runner Choice (`node --test` + Plain ESM JS & JSDoc)
 
 - **Observed Environment**: Local `node -v` is `v26.13.1`; Forge runtime in `specgate-forge/manifest.yml` is `nodejs24.x`; `specgate-forge/.eslintrc` configures `sourceType: "module"` and `ecmaVersion: 2023` with no TypeScript parser.
-- **Decision**: Use **Plain ESM JavaScript + JSDoc** in `src/core/` and `src/forge/`, tested locally with Node's built-in **`node --test`** runner (`node --test src/core/**/*.test.mjs` or `.test.js`).
+- **Decision**: Keep `specgate-forge/package.json` **without** `"type": "module"`, use **Plain ESM `.mjs` JavaScript + JSDoc** in `src/core/`, and keep `.js`/`.jsx` in `src/forge/` & `src/frontend/`, tested locally with Node's built-in **`node --test`** runner (`node --test`).
 - **Rationale**:
   1. Zero transpilation or extra TypeScript dependencies (`tsconfig.json`, `@typescript-eslint/*`, build step eliminated).
-  2. `"type": "module"` in `specgate-forge/package.json` works cleanly with `node --test` on ESM `.js` files, `npm run lint` (`eslint src/**/*`), and `forge lint`. (`src/core/` keeps zero `@forge/*` imports so `node --test` never hits CJS/ESM interop issues on Forge SDKs.)
+  2. Spike 1.1 live Jira testing proved `"type": "module"` in `package.json` breaks Forge Webpack's `@forge/resolver` runtime interop (`TypeError: out_namespaceObject is not a constructor`). Keeping `package.json` without `"type": "module"` and using `.mjs` in `src/core/` lets `node --test`, `npm run lint`, `forge lint`, `forge deploy`, and Forge runtime all work cleanly together.
   3. JSDoc `@typedef` / `@param` / `@returns` annotations give strong editor IntelliSense for every data contract (`SpecContract`, `StagedDiff`, `AuditReport`, `VerifiedVerdictItem`, `SignOffRecord`) while keeping `src/core/` 100% dependency-free.
 
 ---

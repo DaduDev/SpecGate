@@ -69,30 +69,30 @@
 
 ## Phase 2: Pure Core (`src/core/` + `node --test`) — Dec 15–16
 
-- [ ] **2.1 [P0] Implement `src/core/diffParser.js` & `diffParser.test.js` (Test-First Slice) (`<= 45m`)**
-  - **Files:** `specgate-forge/src/core/diffParser.js`, `specgate-forge/src/core/__tests__/diffParser.test.js`
+- [ ] **2.1 [P0] Implement `src/core/diffParser.mjs` & `diffParser.test.mjs` (Test-First Slice) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/diffParser.mjs`, `specgate-forge/src/core/__tests__/diffParser.test.mjs`
   - **Spec:** Constitution §3, §5; Spec §2.2, §3.2 (`AC5`–`AC8`), §3.4 (`AC14`)
-  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/diffParser.test.js`
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/diffParser.test.mjs`
 
-- [ ] **2.2 [P0] Implement `src/core/payloadParser.js` & `payloadParser.test.js` (`<= 30m`)**
-  - **Files:** `specgate-forge/src/core/payloadParser.js`, `specgate-forge/src/core/__tests__/payloadParser.test.js`
+- [ ] **2.2 [P0] Implement `src/core/payloadParser.mjs` & `payloadParser.test.mjs` (`<= 30m`)**
+  - **Files:** `specgate-forge/src/core/payloadParser.mjs`, `specgate-forge/src/core/__tests__/payloadParser.test.mjs`
   - **Spec:** Constitution §2, §5; Spec §2.3, §2.5, §3.3 (`AC12`, `AC13`)
-  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/payloadParser.test.js`
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/payloadParser.test.mjs`
 
-- [ ] **2.3 [P0] Implement `src/core/evidenceValidator.js` & `evidenceValidator.test.js` (`<= 45m`)**
-  - **Files:** `specgate-forge/src/core/evidenceValidator.js`, `specgate-forge/src/core/__tests__/evidenceValidator.test.js`
+- [ ] **2.3 [P0] Implement `src/core/evidenceValidator.mjs` & `evidenceValidator.test.mjs` (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/evidenceValidator.mjs`, `specgate-forge/src/core/__tests__/evidenceValidator.test.mjs`
   - **Spec:** Constitution §4, §5; Spec §2.3, §3.4 (`AC14`–`AC20`)
-  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/evidenceValidator.test.js`
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/evidenceValidator.test.mjs`
 
-- [ ] **2.4 [P0] Implement `src/core/contractParser.js` & `contractParser.test.js` (headings, ADR `Consequences`, 15-item cap) (`<= 45m`)**
-  - **Files:** `specgate-forge/src/core/contractParser.js`, `specgate-forge/src/core/__tests__/contractParser.test.js`
+- [ ] **2.4 [P0] Implement `src/core/contractParser.mjs` & `contractParser.test.mjs` (headings, ADR `Consequences`, 15-item cap) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/contractParser.mjs`, `specgate-forge/src/core/__tests__/contractParser.test.mjs`
   - **Spec:** Constitution §1, §5; Spec §2.1, §3.1, §3.1.1 (`AC1`–`AC4`)
-  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/contractParser.test.js`
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/contractParser.test.mjs`
 
-- [ ] **2.5 [P0] Implement `src/core/traceabilityFormatter.js`, `src/core/demoScenario.js` & unit tests (`<= 45m`)**
-  - **Files:** `specgate-forge/src/core/traceabilityFormatter.js`, `specgate-forge/src/core/demoScenario.js`, `specgate-forge/src/core/__tests__/traceabilityFormatter.test.js`, `specgate-forge/src/core/__tests__/demoScenario.test.js`
+- [ ] **2.5 [P0] Implement `src/core/traceabilityFormatter.mjs`, `src/core/demoScenario.mjs` & unit tests (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/traceabilityFormatter.mjs`, `specgate-forge/src/core/demoScenario.mjs`, `specgate-forge/src/core/__tests__/traceabilityFormatter.test.mjs`, `specgate-forge/src/core/__tests__/demoScenario.test.mjs`
   - **Spec:** Constitution §5; Spec §2.4, §3.3 (`AC11`), §3.5 (`AC21`, `AC23`)
-  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/*.test.js; npm run lint`
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/*.test.mjs; npm run lint`
 
 ---
 
@@ -164,7 +164,7 @@
 - [ ] **5.1 [P0] Deploy to `production` environment, verify `Runs on Atlassian` eligibility, and generate Developer Console distribution link (`<= 45m`)**
   - **Files:** `specgate-forge/manifest.yml` (read-only check)
   - **Spec:** Constitution §1
-  - **Verification:** `Set-Location specgate-forge; node --test src/core/**/*.test.js; npm run lint; forge lint; forge deploy -e production --non-interactive` and copy distribution link from Atlassian Developer Console.
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/*.test.mjs; npm run lint; forge lint; forge deploy -e production --non-interactive` and copy distribution link from Atlassian Developer Console.
 
 - [ ] **5.2 [P0] Fresh-site install test on clean Jira Cloud site (verify `Load Demo Scenario`, manual paste, Sign-Off comment, and MCP tools if enabled) (`<= 45m`)**
   - **Files:** N/A (live cloud QA)
