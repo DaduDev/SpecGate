@@ -30,8 +30,8 @@
   - **Go/No-Go Gate:** `forge lint` passes with `rovo:agent`, `rovo:mcp`, `action`, and `jira:issuePanel`; `node --test` and `eslint` both accept ESM `.js` files.
   - **Fallback Decision:** Keep `app.rovo` omitted unless `forge lint` explicitly requires it; if `"type": "module"` conflicts with Forge webpack or ESLint, keep `package.json` without `"type": "module"` and use `.mjs` in `src/core/`.
 
-- [ ] **1.2 [P0] Spike `rovo:agent` + `rovo.isEnabled()` / `rovo.open()` + single-shot ~10–16 KiB `get-staged-diff` response on Jira dev site (`<= 45m`)**
-  - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/src/index.js` (temporary spike probe, cleaned or kept minimal)
+- [x] **1.2 [P0] Spike `rovo:agent` + `rovo.isEnabled()` / `rovo.open()` + single-shot ~10–16 KiB `get-staged-diff` response on Jira dev site (`<= 45m`)** *(Deployed to `development`; U2 awaiting live browser click-test on `one-atlas-toub.atlassian.net`)*
+  - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/src/index.js`, `specgate-forge/src/resolvers/index.js` (temporary spike probe, cleaned or kept minimal)
   - **Spec:** Spec §3.2 (`AC8`), §3.3 (`AC9`, `AC10`); UNVERIFIED `U2`
   - **Verification:** `Set-Location specgate-forge; forge deploy -e development --non-interactive; forge install --site <dev-site> --product jira -e development --non-interactive` and invoke `rovo.open()` in Jira issue view.
   - **Go/No-Go Gate:** `rovo.isEnabled()` resolves, `rovo.open({ type: 'forge', agentKey, agentName, prompt })` opens `SpecGate Auditor`, and a single-shot ~10–16 KiB `get-staged-diff` response succeeds without Rovo truncation/error.

@@ -17,7 +17,12 @@ modules:
         Workflow:
         1. Call get-spec-contract with the issueKey to retrieve enabled contract items and contractVersion.
         2. Call get-staged-diff with the issueKey to inspect the compact lockfile-stripped diff.
-        3. Submit verdicts incrementally via submit-audit in batches of 3 to 5 items until remainingItemIds is empty.
+        3. Evaluate every enabled contract item against the diff and call submit-audit with a raw JSON string in payload:
+           {"issueKey":"<KEY>","summary":"<concise summary>","verdicts":[{"itemId":"REQ-1","verdict":"Satisfied|Drifted|Conflict","filePath":"...","snippet":"...","reason":"..."}]}
+        Rules:
+        - Cite one verbatim added line (no leading + or -) for Satisfied/Conflict items when applicable.
+        - Keep each reason concise (<= 160 chars).
+        - Submit batches of 3 to 5 items until remainingItemIds is empty.
       conversationStarters:
         - Audit the staged diff for this issue
         - Re-check remaining Spec Contract items
