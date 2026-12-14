@@ -36,7 +36,7 @@ This document codifies the immutable architectural, platform, security, and proc
   - Strip binary file diff blocks and minified/generated single-line bloat hunks.
 - The sanitized diff payload stored in `@forge/kvs` MUST be capped at **180 KiB** (`184,320` UTF-8 bytes) to preserve a safe margin under the 240 KiB per-value limit alongside metadata.
 - Truncation MUST occur cleanly (preserving complete metadata and recording `truncated: true`, byte counts, and stripped file summaries) and MUST surface a clear truncation notice in the Jira Issue Panel UI.
-- **Agent-facing diff cap**: Rovo Agent actions MUST NOT dump the full 180 KiB diff in a single response. Agents MUST inspect diffs incrementally via `get-diff-summary` (file list and line counts) and `get-diff-file(issueKey, filePath)` capped at **16 KiB** (`16,384` UTF-8 bytes) per file response.
+- **Agent-facing diff cap**: Rovo Agent actions MUST NOT dump the full 180 KiB diff in a single response. By default, agents read one compact lockfile-stripped diff via `get-staged-diff` (capped at ~10–16 KiB, returning `truncated: true` and `omittedFiles` when exceeded); multi-call chunking (`get-diff-summary` + `get-diff-file(issueKey, filePath)`) is used only as the Spike 1.2 failure fallback if single-shot fails or truncates in Rovo.
 
 ---
 

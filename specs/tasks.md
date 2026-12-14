@@ -30,12 +30,12 @@
   - **Go/No-Go Gate:** `forge lint` passes with `rovo:agent`, `rovo:mcp`, `action`, and `jira:issuePanel`; `node --test` and `eslint` both accept ESM `.js` files.
   - **Fallback Decision:** Keep `app.rovo` omitted unless `forge lint` explicitly requires it; if `"type": "module"` conflicts with Forge webpack or ESLint, keep `package.json` without `"type": "module"` and use `.mjs` in `src/core/`.
 
-- [ ] **1.2 [P0] Spike `rovo:agent` + `rovo.isEnabled()` / `rovo.open()` + 16 KiB `action` response on Jira dev site (`<= 45m`)**
+- [ ] **1.2 [P0] Spike `rovo:agent` + `rovo.isEnabled()` / `rovo.open()` + single-shot ~10–16 KiB `get-staged-diff` response on Jira dev site (`<= 45m`)**
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/src/index.js` (temporary spike probe, cleaned or kept minimal)
   - **Spec:** Spec §3.2 (`AC8`), §3.3 (`AC9`, `AC10`); UNVERIFIED `U2`
   - **Verification:** `Set-Location specgate-forge; forge deploy -e development --non-interactive; forge install --site <dev-site> --product jira -e development --non-interactive` and invoke `rovo.open()` in Jira issue view.
-  - **Go/No-Go Gate:** `rovo.isEnabled()` resolves, `rovo.open({ type: 'forge', agentKey, agentName, prompt })` opens `SpecGate Auditor`, and a 16 KiB `action` return payload succeeds without Rovo truncation/error.
-  - **Fallback Decision:** If `rovo.open()` fails or Rovo isn't active on the dev Jira site, rely on **Load Demo Scenario** + IDE MCP (`submit-verification`) for end-to-end verification and reduce `get-diff-file` cap (e.g., 8 KiB) if 16 KiB action responses clip, updating `specs/spec.md` first per Constitution §6.
+  - **Go/No-Go Gate:** `rovo.isEnabled()` resolves, `rovo.open({ type: 'forge', agentKey, agentName, prompt })` opens `SpecGate Auditor`, and a single-shot ~10–16 KiB `get-staged-diff` response succeeds without Rovo truncation/error.
+  - **Fallback Decision:** Do NOT build multi-call diff chunking (`get-diff-summary` + `get-diff-file`) unless this spike proves single-shot ~10–16 KiB fails/truncates in Rovo; if it fails/truncates, switch to `get-diff-summary` + `get-diff-file` and update `specs/` per Constitution §6. If `rovo.open()` is inactive on the dev site, rely on **Load Demo Scenario** + IDE MCP (`submit-verification`).
 
 - [ ] **1.3 [P0/P1] Spike `action` payload `context` fields (`issueKey`, `accountId`) in Rovo Agent vs `rovo:mcp` (`<= 45m`)**
   - **Files:** `specgate-forge/src/index.js`
@@ -51,19 +51,19 @@
   - **Go/No-Go Gate:** `GET /wiki/api/v2/pages/{id}?body-format=storage` returns non-empty storage body with `read:page:confluence`, `search:confluence` CQL succeeds, distribution link works, and `requestConfluence` failure degrades cleanly to Jira-only mode.
   - **Fallback Decision:** Because `compatibility` cannot be removed after deploy, confirm compatibility posture before `production` deploy; if Confluence cannot be connected or fails at runtime on a judge's Jira-only site, the P0 graceful Jira-only degradation + non-blocking banner keeps full contract editing, diff staging, audit, and sign-off working.
 
-- [ ] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` availability & curated GraphQL query (`<= 45m`)**
+- [ ] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` single-attempt availability probe (`<= 30m`)**
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
   - **Spec:** Spec §3.1 (`AC1`, `AC2`), §3.6 (`AC24`); UNVERIFIED `U5`
-  - **Verification:** Query `/gateway/api/graphql/twg` (or invoke `api.asUser().requestTeamworkGraph(...)` in dev resolver) and inspect `forge logs -e development`.
-  - **Go/No-Go Gate:** Identify exact curated GraphQL query returning Jira-issue-to-Confluence-page edges on the dev site.
-  - **Fallback Decision:** Keep P2 TWG client behind a try/catch automatic fallback to explicit Confluence links + CQL (`discoveryMode: 'fallback_cql'`); do not block P0/P1 delivery on TWG schema gaps.
+  - **Verification:** Run one `api.asUser().requestTeamworkGraph(...)` probe in dev resolver and inspect `forge logs -e development`.
+  - **Go/No-Go Gate:** Confirm on a single attempt whether TWG returns Jira-to-Confluence edges on the dev site.
+  - **Fallback Decision:** Strict single-attempt gate: if empty or unavailable on the dev site, lock the explicit-links + CQL fallback and move on immediately without debugging TWG further.
 
-- [ ] **1.6 [P0] Spike `@forge/kvs` `BEGINS_WITH` query & 180 KiB write/read (`<= 30m`)**
+- [ ] **1.6 [P0] Spike direct `@forge/kvs` `get`/`set`/`batchGet` & 180 KiB serialized JSON cap (`<= 30m`)**
   - **Files:** `specgate-forge/src/resolvers/index.js`
   - **Spec:** Constitution §2, §3; UNVERIFIED `U6`
-  - **Verification:** Write 3 `audit:<issue>:<run>:<itemId>` keys + 180 KiB diff string in dev resolver, query with `BEGINS_WITH`, verify in `forge logs -e development`.
-  - **Go/No-Go Gate:** 180 KiB write succeeds under 240 KiB limit and `BEGINS_WITH` returns all 3 item keys.
-  - **Fallback Decision:** If 180 KiB metadata overhead approaches 240 KiB, lower diff cap to 160 KiB in `specs/constitution.md` and `specs/spec.md` before building Phase 2.
+  - **Verification:** Write `audit-meta` + 3 `audit:<issue>:<run>:<itemId>` keys via `kvs.set`, read via `kvs.batchGet`, and write a `StagedDiff` payload where `Buffer.byteLength(JSON.stringify(value), 'utf8') <= 184320`; verify in `forge logs -e development`.
+  - **Go/No-Go Gate:** Direct `kvs.get`/`kvs.set`/`kvs.batchGet` and 180 KiB JSON write succeed under the 240 KiB KVS limit without `BEGINS_WITH` queries.
+  - **Fallback Decision:** If 180 KiB JSON approaches 240 KiB, lower the `StagedDiff` JSON cap to 160 KiB in `specs/constitution.md` and `specs/spec.md` before Phase 2.
 
 ---
 

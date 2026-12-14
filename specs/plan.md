@@ -41,9 +41,9 @@
 
 > **Constitution Check:** Zero `permissions.external.fetch`, zero `@forge/llm`, zero external servers.  
 > **Note on `app.rovo`:** `app.rovo` stays omitted unless Spike 1.1 `forge lint` explicitly requires it (`@forge/cli@16.1.0` `manifest-schema.json` currently sets `additionalProperties: false` on `AppSchema` without `rovo`).  
-> **Note on Diff Retrieval (`U2` Guardrail):** Default to a single-shot `get-staged-diff` action returning one compact lockfile-stripped diff capped at ~10–16 KiB. Do NOT implement multi-call diff chunking (`get-diff-summary` + `get-diff-file`) unless Spike 1.2 proves single-shot `get-staged-diff` fails or truncates in Rovo (if single-shot passes, align `specs/spec.md` §3.3.1 & `specs/constitution.md` §3 accordingly before Phase 2).  
+> **Note on Diff Retrieval (`U2` Guardrail):** Default to a single-shot `get-staged-diff` action returning one compact lockfile-stripped diff capped at ~10–16 KiB (returning `truncated: true` and `omittedFiles: [{ path, addedLines }]` when exceeded). Do NOT implement multi-call diff chunking (`get-diff-summary` + `get-diff-file`) unless Spike 1.2 proves single-shot `get-staged-diff` fails or truncates in Rovo.  
 > **Note on Action Inputs (`U3` Guardrail):** All actions declare `issueKey` explicitly as a `required: true` primitive `string` input (never relying on `payload.context.issueKey`), and default safely when `context.accountId` is undefined under MCP.  
-> **Note on `compatibility` & P0 Graceful Degradation:** `app.compatibility` (`jira.required: true`, `confluence.required: false`) paid-only restriction applies only to Marketplace listings, not Developer Console sharing. However, once deployed `compatibility` cannot be removed and requires judges to connect Confluence in addition to Jira. **P0 Requirement:** If `requestConfluence` fails (e.g., judge installed Jira-only without connecting Confluence), the backend and UI panel MUST degrade gracefully to Jira-only extraction + manual editing with a clear non-blocking banner.
+> **Note on `compatibility` & P0 Graceful Degradation:** `app.compatibility` (`jira.required: true`, `confluence.required: false`) paid-only restriction applies only to Marketplace listings, not Developer Console sharing. **Commitment:** App ID `ari:cloud:ecosystem::app/843d231a-f5d4-4ee7-b358-326bf7db3d07` will commit to `app.compatibility` (`jira.required: true`, `confluence.required: false`) in Spike 1.4 (acknowledging `compatibility` cannot be removed after deploy and requires judges to connect Confluence in addition to Jira), backed by the **P0 Jira-only graceful degradation rule**: if `requestConfluence` fails (e.g., judge installed Jira-only without connecting Confluence), the backend and UI panel degrade gracefully to Jira-only extraction + manual editing with a clear non-blocking banner.
 
 ```yaml
 modules:
@@ -69,8 +69,9 @@ modules:
         Verdict rules:
         - Satisfied (requirement/constraint/edge_case): code implements the item; MUST cite filePath and one short added line (12-120 chars, verbatim, no leading + or -).
         - Satisfied (out_of_scope): no staged change touches the excluded area; omit filePath and snippet.
-        - Drifted: code diverges from or omits the item; cite an added line if present, or omit filePath and snippet if absent.
+        - Drifted: code diverges from or omits the item; cite an added line if present, or omit filePath and snippet if absent. NEVER mark Drifted if the file is in omittedFiles.
         - Conflict: code contradicts an item or violates an out_of_scope item; MUST cite filePath and one short added line (12-120 chars).
+        - Unverified Evidence: if get-staged-diff returns truncated: true and an item depends on files in omittedFiles, mark it Unverified Evidence (never Drifted).
         Constraints:
         - Do NOT guess lineRange (backend computes line numbers).
         - Keep each reason concise (<= 160 chars).
@@ -108,7 +109,7 @@ modules:
       name: Get Staged Diff
       function: action-get-staged-diff
       actionVerb: GET
-      description: Retrieve the compact lockfile-stripped staged diff and file summary (single-shot ~10-16 KiB cap).
+      description: Retrieve the compact lockfile-stripped staged diff (~10-16 KiB cap), returning truncated and omittedFiles ([{ path, addedLines }]) when exceeded.
       inputs:
         issueKey:
           title: Issue Key
@@ -256,12 +257,12 @@ All keys are scoped by Jira `issueKey` (normalized uppercase) to prevent cross-i
 
 | Key Pattern | Value Shape | Notes |
 | :--- | :--- | :--- |
-| `contract:<issueKey>` | `SpecContract` | Persisted editable contract (`version` starts at `1`, incremented on save). |
+| `contract:<issueKey>` | `SpecContract` | Persisted editable contract (`version` starts at `1`, incremented on save; includes monotonic `nextSeq` so manual `SpecItem.id`s are never reused even if the highest-numbered item is deleted). |
 | `diff:<issueKey>` | `StagedDiff` | Sanitized unified diff whose full serialized KVS value satisfies `Buffer.byteLength(JSON.stringify(value), 'utf8') <= 184320` (180 KiB) + `files[]`, `strippedFiles[]`, `truncated`, `source`, `stagedAt`. |
 | `audit-active:<issueKey>:<origin>` | `{ runId, contractVersion, diffStagedAt, startedAt }` | Active run pointer per `(issueKey, origin)` (`'rovo' \| 'ide-self-audit' \| 'sample'`). Updated directly via `kvs.set` when starting a fresh run. |
 | `audit-latest:<issueKey>` | `{ runId, origin }` | Points to the most recent audit run (across origins) for UI display and Sign-Off binding. |
-| `audit-meta:<issueKey>:<runId>` | `{ auditId, issueKey, origin, contractVersion, diffStagedAt, startedAt, updatedAt, summary }` | Immutable-header metadata for one audit run (`runId`). |
-| `audit:<issueKey>:<runId>:<itemId>` | `PersistedItemSubmission` | Written independently per `itemId` via `kvs.set` on each batch call so parallel `submit-audit` / `submit-verification` calls never overwrite each other. Assembled on read via direct `kvs.get`/`kvs.batchGet` across the known `itemId`s in `contract:<issueKey>` (no KVS `BEGINS_WITH` query scan needed). |
+| `audit-meta:<issueKey>:<runId>` | `{ auditId, issueKey, origin, contractVersion, diffStagedAt, itemIds, startedAt, updatedAt, summary }` | Immutable-header metadata for one audit run (`runId`), storing the snapshotted `itemIds` list so reads stay drift-free if `contract:<issueKey>` is edited later. |
+| `audit:<issueKey>:<runId>:<itemId>` | `PersistedItemSubmission` | Kept per item because Constitution §2 and Spec AC12 explicitly require parallel-safe batch writes without read-modify-write overwrites. Written independently via `kvs.set` and assembled on read via direct `kvs.batchGet`/`kvs.get` using `audit-meta.itemIds` (zero `BEGINS_WITH` scan). |
 | `signoff:<issueKey>` | `SignOffRecord` | Latest human sign-off (`decision`, `signedOffBy` from `context.accountId`, `auditId`, `contractVersion`, `diffStagedAt`, `jiraCommentId`). |
 
 ---
@@ -338,7 +339,7 @@ All tests run locally with zero mocks of Forge SDKs (`node --test`).
 | `DP-03` | Diff with `GIT binary patch` and `Binary files ... differ` blocks | Binary sections stripped from `diffText` and recorded in `strippedFiles` (`AC6`, Const §3). |
 | `DP-04` | Diff with minified/single-line bloat hunk (e.g., line > 1,000 chars in `dist/bundle.min.js`) | Minified block stripped and recorded in `strippedFiles` (Const §3). |
 | `DP-05` | Sanitized diff exceeding `184,320` UTF-8 bytes (180 KiB) | `storedBytes <= 184,320`, `truncated === true`, `originalBytes > 184,320`, clean boundary cut (`AC7`, Const §3). |
-| `DP-06` | `sliceDiffForFile(diffText, filePath, 16384)` on a >16 KiB single file | Returns `returnedFileBytes <= 16,384`, `fileTruncated === true`, `originalFileBytes > 16,384` (`AC8`, Const §3). |
+| `DP-06` | Single-shot `get-staged-diff` cap (~10–16 KiB) with overflow files | Returns `truncated === true`, `diffText` within cap, and `omittedFiles` listing `{ path, addedLines }` (`AC8`). |
 | `DP-07` | Hunk line-number indexing (`@@ -10,2 +25,4 @@`) across multiple hunks | Maps every `+` line to its exact 1-based new-file line number (`L25`, `L26`, ...) (`AC14`). |
 | `DP-08` | Empty / whitespace-only / non-diff input | Returns structured validation error (`SCHEMA_VALIDATION_ERROR`) cleanly without throwing (Const §2). |
 
@@ -352,7 +353,7 @@ All tests run locally with zero mocks of Forge SDKs (`node --test`).
 | `CP-04` | Overflow fixture with 20 checkable bullets across Jira + Confluence | First 15 non-Consequences items get `enabled: true`; items 16–20 retained with `enabled: false`; `autoDisabledCount === 5` (`AC3`, §3.1.1). |
 | `CP-05` | Unheaded Jira issue fallback (no recognized headings, summary + paragraph) | Produces `REQ-1` from summary/description (`§3.1.1`). |
 | `CP-06` | Duplicate bullets across Jira issue and Confluence page | Deduplicates normalized `(category, description)`, preserving first source order (`§3.1.1`). |
-| `CP-07` | Deterministic re-run & manual edit merge | Identical inputs yield identical IDs (`REQ-1..N`, `CON-1..N`, `EDGE-1..N`, `OOS-1..N`); saving edits increments `version` (`AC4`). |
+| `CP-07` | Deterministic re-run, manual edit merge & `nextSeq` deletion safety | Identical inputs yield identical IDs; deleting highest-numbered item (`REQ-3`) and adding a new item allocates `REQ-4` via `nextSeq` (never reuses `REQ-3`); saving increments `version` (`AC4`). |
 
 ### 8.3 `evidenceValidator.test.js` (and `payloadParser.test.js`)
 
@@ -367,4 +368,4 @@ All tests run locally with zero mocks of Forge SDKs (`node --test`).
 | `EV-07` | `out_of_scope` `Satisfied` with NO citation vs `out_of_scope` `Conflict` without valid citation | `Satisfied` -> `confirmationRequired: true`, `'Satisfied (no changes detected, human to confirm)'`; `Conflict` without valid citation -> `Unverified Evidence` (`AC18`). |
 | `EV-08` | Multi-batch merge + missing coverage assembly | Merging two independent per-item batches yields full coverage; missing item renders as `proposedVerdict: 'Missing'`, `verdict: 'Unverified Evidence'` (`AC12`). |
 | `EV-09` | Origin enforcement across channels | `submit-audit` -> `'rovo'`, `submit-verification` -> `'ide-self-audit'`, demo -> `'sample'`, ignoring any client `origin` field (`AC20`). |
-| `EV-10` | `payloadParser`: fenced JSON (```` ```json ... ``` ````) & truncated JSON | Strips fences cleanly on valid JSON; malformed/truncated JSON returns `SchemaErrorResponse` with `retryHint` (`AC12`, `AC13`, Const §2). |
+| `EV-10` | `payloadParser`: fenced JSON (```` ```json ... ``` ````), `Unverified Evidence` omitted-file verdict & truncated JSON | Strips fences cleanly; preserves submitted `Unverified Evidence` (`evidenceValid: false`); malformed/truncated JSON returns `SchemaErrorResponse` with `retryHint` (`AC12`, `AC13`, Const §2). |

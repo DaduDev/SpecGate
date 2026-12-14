@@ -18,6 +18,7 @@ Represents the editable verification checklist associated with a single Jira iss
 | :--- | :--- | :--- |
 | `issueKey` | `string` | Target Jira issue key (e.g., `PROJ-123`). |
 | `version` | `number` | Monotonically increasing integer incremented on every persisted contract save. |
+| `nextSeq` | `number` | Monotonic integer counter persisted on `contract:<issueKey>` for manual `SpecItem.id` allocation so IDs are never reused even if the highest-numbered item is deleted. |
 | `updatedAt` | `string` | ISO-8601 UTC timestamp of the last update. |
 | `discoveryMode` | `'teamwork_graph' \| 'fallback_cql' \| 'explicit_only' \| 'demo_scenario'` | Indicates which source path contributed linked context during generation/refresh. |
 | `autoDisabledCount` | `number` | Count of extracted items automatically set to `enabled: false` due to the 15-item active cap or ADR `Consequences` default-disabled rule. |
@@ -71,10 +72,12 @@ Represents the sanitized code diff currently staged against a Jira issue.
 | `addedLineCount` | `number` | Count of added lines (`+`) in non-header hunks. |
 | `removedLineCount` | `number` | Count of removed lines (`-`) in non-header hunks. |
 
-#### Agent-Facing Diff Responses (`get-diff-summary` & `get-diff-file`)
+#### Agent-Facing Diff Responses (`get-staged-diff` Default vs Fallback)
 
-- **`get-diff-summary` response**: returns `issueKey`, `source`, `stagedAt`, `truncated`, `strippedFiles`, and `files` (`StagedFileSummary[]`) without returning raw hunks.
-- **`get-diff-file` response**: returns `issueKey`, `filePath`, `diffText` (sanitized hunks for that single file only, capped at **`16,384` UTF-8 bytes / 16 KiB**), `originalFileBytes`, `returnedFileBytes`, and `fileTruncated` (`boolean`).
+- **Default (`get-staged-diff` single-shot)**: returns `issueKey`, `source`, `stagedAt`, `files` (`StagedFileSummary[]`), `diffText` (compact lockfile-stripped unified diff capped at the Spike 1.2 ~10–16 KiB payload ceiling), `truncated` (`boolean`), and `omittedFiles` (`Array<{ path: string, addedLines: number }>`, empty unless `truncated === true`).
+- **Spike 1.2 Fallback (only if single-shot `get-staged-diff` fails or clips in Rovo)**:
+  - `get-diff-summary`: returns `issueKey`, `source`, `stagedAt`, `truncated`, `strippedFiles`, and `files` (`StagedFileSummary[]`) without raw hunks.
+  - `get-diff-file`: returns `issueKey`, `filePath`, `diffText` (sanitized hunks for that single file only, capped at **`16,384` UTF-8 bytes / 16 KiB**), `originalFileBytes`, `returnedFileBytes`, and `fileTruncated` (`boolean`).
 
 ---
 
@@ -101,7 +104,7 @@ Represents the sanitized code diff currently staged against a Jira issue.
 ```
 
 - All action/tool input parameters MUST be primitives (`string` for JSON payloads, `issueKey`, and `filePath`).
-- `verdict` proposed by an LLM MUST be one of `'Satisfied' | 'Drifted' | 'Conflict'`.
+- `verdict` proposed by an LLM MUST be one of `'Satisfied' | 'Drifted' | 'Conflict' | 'Unverified Evidence'` (use `'Unverified Evidence'` when blocked by `omittedFiles` in a truncated `get-staged-diff` response; never `'Drifted'`).
 - `filePath` and `snippet` are optional when `verdict` is `'Drifted'` or when `item.category === 'out_of_scope'` and `verdict === 'Satisfied'`.
 - If a client/agent includes `lineRange`, the backend MUST ignore it; `lineRange` is computed deterministically by the backend from the matched diff hunk.
 - Submissions are incremental (recommended **3–5 items** per call) targeting the active `runId` for `(issueKey, origin)`. Each validated item verdict is written to its own KVS key (`audit:<issueKey>:<runId>:<itemId>`) so parallel agent calls never lose batches.
@@ -128,7 +131,7 @@ Represents the sanitized code diff currently staged against a Jira issue.
 | :--- | :--- | :--- |
 | `itemId` | `string` | Active `SpecItem.id` from the contract. |
 | `category` | `'requirement' \| 'constraint' \| 'edge_case' \| 'out_of_scope'` | Category of the contract item at validation time. |
-| `proposedVerdict` | `'Satisfied' \| 'Drifted' \| 'Conflict' \| 'Missing'` | Verdict originally submitted by the agent (or `'Missing'` if not yet submitted). |
+| `proposedVerdict` | `'Satisfied' \| 'Drifted' \| 'Conflict' \| 'Unverified Evidence' \| 'Missing'` | Verdict originally submitted by the agent (or `'Missing'` if not yet submitted). |
 | `verdict` | `'Satisfied' \| 'Drifted' \| 'Conflict' \| 'Unverified Evidence'` | Final deterministic verdict after backend evidence validation. |
 | `displayStatus` | `string` | UI/comment label (`'Satisfied'`, `'Satisfied (no changes detected, human to confirm)'`, `'Drifted (absence, human to confirm)'`, `'Drifted'`, `'Conflict'`, `'Unverified Evidence'`). |
 | `confirmationRequired` | `boolean` | `true` for absence-based `Drifted` findings and no-citation `out_of_scope` `Satisfied` findings requiring human confirmation. |
@@ -216,7 +219,7 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
 6. **Deduplication, 15-Item Active Cap & Deterministic IDs**:
    - Duplicate normalized `(category, description)` items across sources are deduplicated (keeping the first encountered source order).
    - At most **15** extracted items default to `enabled: true` (allocated in extraction order across non-`Consequences` items: Jira issue first, then explicit/discovered Confluence pages). Any remaining items beyond the 15th active item are retained in `items` with `enabled: false`, `autoDisabledCount` records the total auto-disabled items (overflow + ADR `Consequences`), and the Jira Issue Panel informs the user.
-   - IDs are assigned deterministically in order per category: `REQ-1..N`, `CON-1..N`, `EDGE-1..N`, `OOS-1..N`.
+   - IDs are assigned deterministically in order per category: `REQ-1..N`, `CON-1..N`, `EDGE-1..N`, `OOS-1..N`, initializing `nextSeq` above the highest allocated index. Subsequent manual additions allocate using monotonic `nextSeq` (`REQ-<nextSeq>`, etc.) and increment `nextSeq` so IDs are never reused even if the highest-numbered item is deleted.
 7. **Required Test Fixtures**:
    - `src/core/` unit tests MUST include deterministic extraction fixtures covering:
      - Jira issue with `Acceptance Criteria` + `Out of Scope` + inline `[Edge Case]` item,
@@ -265,7 +268,7 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
   - Truncates the sanitized diff to at most **180 KiB** (`184,320` UTF-8 bytes), setting `truncated: true` if any content was trimmed.
   - Persists `StagedDiff` in `@forge/kvs` with `source` and `stagedAt` timestamp.
 - In the Jira Issue Panel, the staged diff card displays `source`, `stagedAt`, file count, byte size (`storedBytes` / `originalBytes`), any `strippedFiles`, and a prominent **truncation warning notice** whenever `truncated === true`.
-- For Rovo Agent inspection, `get-diff-summary` returns file summaries without raw hunks, and `get-diff-file(issueKey, filePath)` returns that file's sanitized hunks capped at **16 KiB** (`16,384` UTF-8 bytes).
+- For Rovo Agent inspection, the default single-shot `get-staged-diff` returns one compact lockfile-stripped response capped at ~10–16 KiB; if the ceiling is hit, it returns `truncated: true` and `omittedFiles: [{ path, addedLines }]` (no silent truncation). Multi-call `get-diff-summary` + `get-diff-file(issueKey, filePath)` is used only if Spike 1.2 proves single-shot fails or truncates in Rovo.
 
 **Acceptance Criteria:**
 
@@ -284,10 +287,10 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
    - **When** staged via the unified pipeline,
    - **Then** `storedBytes` is `<= 184,320`, `truncated` is `true`, `originalBytes` preserves the pre-sanitization size, storage succeeds without breaching Forge KVS's 240 KiB limit, and the Jira Issue Panel renders a visible truncation notice.
 
-8. **Agent-Facing Per-File Diff Cap**
-   - **Given** a `StagedDiff` containing a single file `src/generated-bundle.js` whose diff exceeds `16,384` bytes (16 KiB),
-   - **When** `get-diff-file` is invoked for `src/generated-bundle.js`,
-   - **Then** the returned `diffText` is `<= 16,384` UTF-8 bytes, `fileTruncated` is `true`, and `get-diff-summary` continues to list all staged files with line counts without raw diff bloat.
+8. **Agent-Facing Single-Shot Diff Cap & No Silent Truncation**
+   - **Given** a `StagedDiff` whose sanitized diff exceeds the ~10–16 KiB single-shot `get-staged-diff` agent ceiling,
+   - **When** `get-staged-diff` is invoked,
+   - **Then** the returned `diffText` stays within the agent ceiling, `truncated` is `true`, and `omittedFiles` lists every omitted `{ path, addedLines }` entry so no file omission is silent (and if Spike 1.2 falls back to multi-call chunking, `get-diff-file` caps single-file responses at `<= 16,384` UTF-8 bytes with `fileTruncated: true`).
 
 ---
 
@@ -306,19 +309,19 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
 #### 3.3.1 `SpecGate Auditor` Agent Contract (`rovo:agent` + `modules.action`)
 
 - **Agent Name**: `SpecGate Auditor`
-- **Exclusive Rovo Actions** (all primitive `string` inputs):
+- **Rovo Actions** (all primitive `string` inputs):
   1. `get-spec-contract` (`issueKey: string`) — returns the active enabled `SpecItem[]` and `contractVersion`.
-  2. `get-diff-summary` (`issueKey: string`) — returns staged diff metadata and `files[]` (`filePath`, `addedLineCount`, `removedLineCount`).
-  3. `get-diff-file` (`issueKey: string`, `filePath: string`) — returns sanitized hunks for one file capped at 16 KiB.
-  4. `submit-audit` (`payload: string`) — listed **ONLY** on `SpecGate Auditor` (never on `rovo:mcp`); tags `origin: 'rovo'`, resolves the active `runId` (or creates one if none exists for the current contract/diff), writes each validated item verdict to its independent per-item key (`audit:<issueKey>:<runId>:<itemId>`), and returns the recomputed `submittedItemIds`, `remainingItemIds`, and `counts` (or `SchemaErrorResponse` with `retryHint`).
+  2. `get-staged-diff` (`issueKey: string`) — default single-shot diff action returning compact lockfile-stripped `diffText` (~10–16 KiB cap), `files[]`, `truncated`, and `omittedFiles: [{ path, addedLines }]`. *(Only if Spike 1.2 proves single-shot fails/truncates: fall back to `get-diff-summary` + `get-diff-file(issueKey, filePath)`.)*
+  3. `submit-audit` (`payload: string`) — listed **ONLY** on `SpecGate Auditor` (never on `rovo:mcp`); tags `origin: 'rovo'`, resolves the active `runId` (or creates one if none exists for the current contract/diff, snapshotting `itemIds` on `audit-meta`), writes each validated item verdict to its independent per-item key (`audit:<issueKey>:<runId>:<itemId>`), and returns the recomputed `submittedItemIds`, `remainingItemIds`, and `counts` (or `SchemaErrorResponse` with `retryHint`).
 - **Prompt & Verdict Rules**:
   - `Satisfied`:
     - For `requirement` / `constraint` / `edge_case`: code implements/enforces the item; MUST cite `filePath` and a single short added line (`snippet`).
     - For `out_of_scope`: staged diff does not touch the excluded area; omit citation.
-  - `Drifted`: code partially addresses, diverges from, or omits the spec item. If code evidence exists, cite one short added line; if absent, omit `filePath` and `snippet`.
+  - `Drifted`: code partially addresses, diverges from, or omits the spec item. If code evidence exists, cite one short added line; if absent, omit `filePath` and `snippet`. **Never** mark an item `Drifted` if its target file was in `omittedFiles` and could not be inspected.
   - `Conflict`: code contradicts the item or violates an `out_of_scope` item; MUST cite `filePath` and a single short added line (`snippet`).
+  - `Unverified Evidence` (omitted-file block): if `get-staged-diff` returned `truncated: true` and evaluating an item depends on files listed in `omittedFiles`, mark that item as `Unverified Evidence` (never `Drifted`) with a reason noting the omitted file.
   - **Batching**: Submit **3–5 items per `submit-audit` call** and repeat until `remainingItemIds` is empty.
-  - **Snippet Discipline**: Cite **one short added line (`12–120` characters, meaningful non-punctuation code)** copied verbatim (case-sensitive) from the `+` line in `get-diff-file`, **without** leading `+` or `-` markers; do not supply guessed `lineRange`.
+  - **Snippet Discipline**: Cite **one short added line (`12–120` characters, meaningful non-punctuation code)** copied verbatim (case-sensitive) from the `+` line in `get-staged-diff`, **without** leading `+` or `-` markers; do not supply guessed `lineRange`.
   - **Terse Reason Discipline**: Keep `reason` concise (**<= 160 characters**) to prevent mid-generation JSON truncation.
 
 **Acceptance Criteria:**
@@ -365,7 +368,7 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
   - Match the normalized `snippet` as a **case-sensitive** substring against **individual added (`+`) lines** in that file's hunks (and across consecutive added lines if multi-line).
   - On match, compute `lineRange` deterministically from the matched new-file line number(s) (e.g., `'L42'` or `'L42-L44'`). On non-match or no-citation items, set `lineRange: null`.
 - **Verdict- and Category-Dependent Validation Matrix**:
-  - **Coverage check**: On `AuditReport` read, any enabled `SpecItem` missing a verdict key under `audit:<issueKey>:<runId>:<itemId>` is surfaced as `proposedVerdict: 'Missing'`, `verdict: 'Unverified Evidence'`, `evidenceValid: false`, `confirmationRequired: false`, `lineRange: null`, and `validationError` noting missing coverage.
+  - **Coverage & Omitted-File Check**: On `AuditReport` read, evaluate every item ID from the run's snapshotted `itemIds` (or active `SpecItem`s). Any item missing a verdict key under `audit:<issueKey>:<runId>:<itemId>` is surfaced as `proposedVerdict: 'Missing'`, `verdict: 'Unverified Evidence'`, `evidenceValid: false`, `confirmationRequired: false`, `lineRange: null`, and `validationError` noting missing coverage. Any item submitted with `proposedVerdict: 'Unverified Evidence'` (such as an item blocked by `omittedFiles` in a truncated `get-staged-diff` response) is preserved deterministically as `verdict: 'Unverified Evidence'`, `evidenceValid: false`, `lineRange: null`.
   - **`requirement` / `constraint` / `edge_case`**:
     - `Satisfied` or `Conflict`: valid `filePath` AND non-trivial case-sensitive added-line `snippet` are **required**. If either fails or is empty -> downgrade to `Unverified Evidence` (`evidenceValid: false`, `lineRange: null`).
     - `Drifted`: `filePath` and `snippet` are **optional**.
@@ -497,6 +500,6 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
 
 | Priority | Scope | Notes |
 | :--- | :--- | :--- |
-| **P0** | `3.1` Jira-issue deterministic extraction, manual add/edit/save (AC3, AC4), ADR `Consequences` & 15-item cap, explicit Confluence links, and graceful Jira-only degradation with non-blocking banner when `requestConfluence` fails<br>`3.2` Diff Staging (manual paste, 180 KiB storage cap, 16 KiB per-file agent cap)<br>`3.4` Deterministic Evidence Validation (verdict/category rules, separate action keys, backend-computed `lineRange`, non-trivial case-sensitive line matching, per-item KVS storage `audit:<issue>:<run>:<itemId>`)<br>`3.3` Rovo Agent Audit (`SpecGate Auditor`, `start-audit-run` fresh `runId`, **Load Demo Scenario**, permanent `"Rovo not responding?"` hint)<br>`3.5` Human Sign-Off & Jira Traceability Write-Back (AC23 stale detection, invocation-context `signedOffBy`, comment-write scope) | Core end-to-end demo and test-first slice (`src/core/` diff parser & evidence validator first). |
+| **P0** | `3.1` Jira-issue deterministic extraction, manual add/edit/save (AC3, AC4, monotonic `nextSeq`), ADR `Consequences` & 15-item cap, explicit Confluence links, and graceful Jira-only degradation with non-blocking banner when `requestConfluence` fails<br>`3.2` Diff Staging (manual paste, 180 KiB storage cap, single-shot `get-staged-diff` ~10–16 KiB agent cap with `omittedFiles`)<br>`3.4` Deterministic Evidence Validation (verdict/category rules, separate action keys, backend-computed `lineRange`, non-trivial case-sensitive line matching, per-item KVS storage `audit:<issue>:<run>:<itemId>` + `itemIds` snapshot)<br>`3.3` Rovo Agent Audit (`SpecGate Auditor`, `start-audit-run` fresh `runId`, **Load Demo Scenario**, permanent `"Rovo not responding?"` hint)<br>`3.5` Human Sign-Off & Jira Traceability Write-Back (AC23 stale detection, invocation-context `signedOffBy`, comment-write scope) | Core end-to-end demo and test-first slice (`src/core/` diff parser & evidence validator first). |
 | **P1** | `3.1` Confluence CQL fallback discovery<br>`3.6` Forge MCP Exposure (`get-spec-contract`, `stage-diff`, `submit-verification`) + Jira Cloud MCP identity verification | Enables CQL discovery fallback and external IDE workflow (`ide-self-audit`). |
 | **P2** | `3.1` Teamwork Graph discovery for related-but-unlinked specs | Layers Teamwork Graph discovery on top of P0/P1 extraction and fallback. |
