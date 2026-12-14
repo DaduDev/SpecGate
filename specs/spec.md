@@ -19,16 +19,17 @@ Represents the editable verification checklist associated with a single Jira iss
 | `issueKey` | `string` | Target Jira issue key (e.g., `PROJ-123`). |
 | `version` | `number` | Monotonically increasing integer incremented on every persisted contract save. |
 | `updatedAt` | `string` | ISO-8601 UTC timestamp of the last update. |
-| `discoveryMode` | `'teamwork_graph' \| 'fallback_cql' \| 'explicit_only'` | Indicates which source discovery path contributed linked context during generation/refresh. |
-| `sources` | `SpecSource[]` | Discovered or explicitly linked Jira/Confluence context items used to build the contract. |
+| `discoveryMode` | `'teamwork_graph' \| 'fallback_cql' \| 'explicit_only' \| 'demo_scenario'` | Indicates which source path contributed linked context during generation/refresh. |
+| `autoDisabledCount` | `number` | Count of extracted items automatically set to `enabled: false` due to the 15-item active cap or ADR `Consequences` default-disabled rule. |
+| `sources` | `SpecSource[]` | Discovered, explicit, manual, or demo context items used to build the contract. |
 | `items` | `SpecItem[]` | Ordered list of editable contract items. |
 
 #### `SpecSource`
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `sourceId` | `string` | Stable identifier (issue key, Confluence page ID, or graph node ARI/ID). |
-| `sourceType` | `'jira_issue' \| 'confluence_explicit' \| 'confluence_teamwork_graph' \| 'confluence_cql' \| 'manual'` | Origin of the source document. |
+| `sourceId` | `string` | Stable identifier (issue key, Confluence page ID, graph node ARI/ID, or `'demo-scenario'`). |
+| `sourceType` | `'jira_issue' \| 'confluence_explicit' \| 'confluence_teamwork_graph' \| 'confluence_cql' \| 'manual' \| 'demo_scenario'` | Origin of the source document. |
 | `title` | `string` | Human-readable title or summary. |
 | `url` | `string \| null` | Canonical link if available. |
 
@@ -52,7 +53,7 @@ Represents the sanitized code diff currently staged against a Jira issue.
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `issueKey` | `string` | Target Jira issue key. |
-| `source` | `'manual_paste' \| 'sample_diff' \| 'mcp_ide'` | Entry source that staged this diff. |
+| `source` | `'manual_paste' \| 'demo_scenario' \| 'mcp_ide'` | Entry source that staged this diff. |
 | `stagedAt` | `string` | ISO-8601 UTC timestamp when staged. |
 | `stagedBy` | `string \| null` | Atlassian account ID or IDE client label if available. |
 | `diffText` | `string` | Sanitized unified diff text stored for audit and verification (max `184,320` UTF-8 bytes / 180 KiB). |
@@ -77,13 +78,15 @@ Represents the sanitized code diff currently staged against a Jira issue.
 
 ---
 
-### 2.3 Audit Submission & Verified Audit Result (`AuditReport`)
+### 2.3 Audit Run, Batch Submission & Verified Audit Result (`AuditReport`)
 
 #### Raw Audit Batch Input Payload (Serialized JSON `string` passed to `submit-audit` or `submit-verification`)
 
 ```json
 {
   "issueKey": "PROJ-123",
+  "runId": "optional-active-run-id",
+  "newRun": false,
   "summary": "Optional concise batch/audit note",
   "verdicts": [
     {
@@ -101,22 +104,22 @@ Represents the sanitized code diff currently staged against a Jira issue.
 - `verdict` proposed by an LLM MUST be one of `'Satisfied' | 'Drifted' | 'Conflict'`.
 - `filePath` and `snippet` are optional when `verdict` is `'Drifted'` or when `item.category === 'out_of_scope'` and `verdict === 'Satisfied'`.
 - If a client/agent includes `lineRange`, the backend MUST ignore it; `lineRange` is computed deterministically by the backend from the matched diff hunk.
-- Submissions are incremental (recommended **3–5 items** per call) and merge by `itemId` into the audit keyed by `(issueKey, contractVersion, diffStagedAt, origin)`.
+- Submissions are incremental (recommended **3–5 items** per call) targeting the active `runId` for `(issueKey, origin)`. Each validated item verdict is written to its own KVS key (`audit:<issueKey>:<runId>:<itemId>`) so parallel agent calls never lose batches.
 
-#### Persisted & Displayed `AuditReport`
+#### Persisted & Assembled `AuditReport`
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `auditId` | `string` | Unique identifier for this audit run. |
+| `auditId` | `string` | Unique `runId` for this audit run. |
 | `issueKey` | `string` | Target Jira issue key. |
 | `origin` | `'rovo' \| 'ide-self-audit' \| 'sample'` | Verified execution origin tagged strictly by backend entrypoint. |
-| `auditedAt` | `string` | ISO-8601 UTC timestamp of latest merged validation completion. |
-| `contractVersion` | `number` | `SpecContract.version` at the time of audit. |
-| `diffStagedAt` | `string` | `StagedDiff.stagedAt` at the time of audit. |
+| `auditedAt` | `string` | ISO-8601 UTC timestamp of run creation or latest persisted verdict update. |
+| `contractVersion` | `number` | `SpecContract.version` bound to this run. |
+| `diffStagedAt` | `string` | `StagedDiff.stagedAt` bound to this run. |
 | `summary` | `string` | High-level audit summary. |
-| `submittedItemIds` | `string[]` | Active item IDs submitted across batches in this run so far. |
+| `submittedItemIds` | `string[]` | Active item IDs recorded under `audit:<issueKey>:<runId>:<itemId>`. |
 | `remainingItemIds` | `string[]` | Active item IDs not yet submitted (automatically surfaced as `Unverified Evidence` in `results`). |
-| `results` | `VerifiedVerdictItem[]` | Deterministic validation output covering every active `SpecItem.id`. |
+| `results` | `VerifiedVerdictItem[]` | Deterministic validation output computed on read covering every active `SpecItem.id`. |
 | `counts` | `AuditCounts` | Summary counts across `Satisfied`, `Drifted`, `Conflict`, and `Unverified Evidence`. |
 
 #### `VerifiedVerdictItem`
@@ -127,8 +130,8 @@ Represents the sanitized code diff currently staged against a Jira issue.
 | `category` | `'requirement' \| 'constraint' \| 'edge_case' \| 'out_of_scope'` | Category of the contract item at validation time. |
 | `proposedVerdict` | `'Satisfied' \| 'Drifted' \| 'Conflict' \| 'Missing'` | Verdict originally submitted by the agent (or `'Missing'` if not yet submitted). |
 | `verdict` | `'Satisfied' \| 'Drifted' \| 'Conflict' \| 'Unverified Evidence'` | Final deterministic verdict after backend evidence validation. |
-| `displayStatus` | `string` | UI/comment label (e.g., `'Satisfied'`, `'Drifted (absence, human to confirm)'`, `'Drifted'`, `'Conflict'`, `'Unverified Evidence'`). |
-| `confirmationRequired` | `boolean` | `true` for absence-based `Drifted` findings requiring human confirmation. |
+| `displayStatus` | `string` | UI/comment label (`'Satisfied'`, `'Satisfied (no changes detected, human to confirm)'`, `'Drifted (absence, human to confirm)'`, `'Drifted'`, `'Conflict'`, `'Unverified Evidence'`). |
+| `confirmationRequired` | `boolean` | `true` for absence-based `Drifted` findings and no-citation `out_of_scope` `Satisfied` findings requiring human confirmation. |
 | `filePath` | `string` | Normalized cited file path (empty string if omitted/missing). |
 | `lineRange` | `string \| null` | Backend-computed new-file hunk line range (e.g., `'L42'` or `'L42-L44'`), or `null` when no added-line snippet was matched. |
 | `snippet` | `string` | Normalized/stripped cited code snippet (empty string if omitted). |
@@ -188,7 +191,7 @@ Returned by all Forge actions and MCP handlers on invalid primitive/JSON/schema 
   3. SpecGate queries **Teamwork Graph** for related-but-unlinked specifications (Confluence pages or linked context nodes related to the issue).
   4. If Teamwork Graph is unavailable, lacks permissions, or yields no additional spec nodes, SpecGate **automatically falls back** to explicit Confluence links combined with a **Confluence CQL** search derived from the Jira issue's key/keywords, recording `discoveryMode` accordingly (`teamwork_graph` vs `fallback_cql` vs `explicit_only`).
   5. SpecGate runs **100% deterministic extraction** (no LLM calls) across the collected sources to produce `SpecItem[]`.
-- The Jira Issue Panel displays the contract items grouped or labeled by category (`requirement`, `constraint`, `edge_case`, `out_of_scope`) and source provenance.
+- The Jira Issue Panel displays the contract items grouped or labeled by category (`requirement`, `constraint`, `edge_case`, `out_of_scope`) and source provenance, along with a notice whenever `autoDisabledCount > 0`.
 - Users can add new items, edit `title`/`description`/`category`, toggle `enabled`, or delete items, and persist changes via **Save Contract**, incrementing `SpecContract.version`.
 
 #### 3.1.1 Deterministic Spec Extraction Rules
@@ -200,21 +203,25 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
    - **Mapped to `constraint`**: `Constraints`, `Constraint`, `Non-Functional Requirements`, `Technical Constraints`, `Security`, `Performance`, `Decision`, `Consequences` (ADR sections).
    - **Mapped to `edge_case`**: `Edge Cases`, `Edge Case`, `Error Handling`, `Failure Modes`, `Boundary Conditions`.
    - **Mapped to `out_of_scope`**: `Out of Scope`, `Non-Goals`, `Excluded`, `Not Included`.
-2. **Inline Item Prefix Overrides**:
+2. **ADR `Consequences` Default-Disabled Rule**:
+   - Items extracted from an ADR `Consequences` section map to `category: 'constraint'` but MUST default to **`enabled: false`** because ADR consequences are often commentary rather than enforceable implementation rules. Users may enable individual consequences manually.
+3. **Inline Item Prefix Overrides**:
    - Within any section (or unheaded text), an item starting with an explicit tag such as `[Constraint]`, `Constraint:`, `[Edge Case]`, `Edge Case:`, `[Out of Scope]`, `Out of Scope:`, `[Requirement]`, `Requirement:` overrides the active section's category.
-3. **List & Paragraph Splitting**:
+4. **List & Paragraph Splitting**:
    - Under a mapped section, each bullet (`-`, `*`, `•`, `<li>`) or numbered list item (`1.`, `1)`) produces one `SpecItem` with `sourceId` set to that document's `sourceId`.
-   - If a mapped section contains no list items, non-empty paragraphs become `SpecItem` entries (split by sentence/line if structured, or one item per paragraph).
-4. **Unheaded Jira Issue Fallback**:
+   - If a mapped section contains no list items, non-empty paragraphs become `SpecItem` entries.
+5. **Unheaded Jira Issue Fallback**:
    - If the Jira issue description contains no recognized headings, bullet/numbered lines in the description become `requirement` items (respecting inline prefix overrides); if no bullets exist, the Jira issue `summary` (plus non-empty description body) becomes `REQ-1`.
-5. **Deduplication & Deterministic IDs**:
+6. **Deduplication, 15-Item Active Cap & Deterministic IDs**:
    - Duplicate normalized `(category, description)` items across sources are deduplicated (keeping the first encountered source order).
+   - At most **15** extracted items default to `enabled: true` (allocated in extraction order across non-`Consequences` items: Jira issue first, then explicit/discovered Confluence pages). Any remaining items beyond the 15th active item are retained in `items` with `enabled: false`, `autoDisabledCount` records the total auto-disabled items (overflow + ADR `Consequences`), and the Jira Issue Panel informs the user.
    - IDs are assigned deterministically in order per category: `REQ-1..N`, `CON-1..N`, `EDGE-1..N`, `OOS-1..N`.
-6. **Required Test Fixtures**:
+7. **Required Test Fixtures**:
    - `src/core/` unit tests MUST include deterministic extraction fixtures covering:
      - Jira issue with `Acceptance Criteria` + `Out of Scope` + inline `[Edge Case]` item,
      - Confluence PRD with `Requirements`, `Constraints`, `Edge Cases`, and `Out of Scope` sections,
-     - Confluence ADR with `Decision` and `Consequences` mapped to `constraint`,
+     - Confluence ADR with `Decision` (`enabled: true`) and `Consequences` (`enabled: false`) mapped to `constraint`,
+     - Overflow Confluence page (>15 checkable bullets) capping `enabled: true` at 15 and setting `autoDisabledCount`,
      - Unheaded Jira issue fallback producing `REQ-1`.
 
 **Acceptance Criteria:**
@@ -229,14 +236,14 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
    - **When** SpecGate builds or refreshes the `SpecContract`,
    - **Then** SpecGate does not fail the build; it automatically falls back to explicit Confluence links plus Confluence CQL search, sets `discoveryMode` to `'fallback_cql'` (or `'explicit_only'` if CQL returns no hits), and returns a valid `SpecContract`.
 
-3. **Deterministic Heading, Label & ADR Extraction**
-   - **Given** a Jira issue with an `Acceptance Criteria` bullet list and a linked Confluence ADR containing `## Decision` and `## Consequences` sections plus `## Out of Scope`,
+3. **Deterministic Extraction, ADR `Consequences` & 15-Item Active Cap**
+   - **Given** a Jira issue and linked Confluence ADR/PRD yielding 20 checkable items including 2 ADR `Consequences` bullets,
    - **When** deterministic extraction runs in `src/core/`,
-   - **Then** `Acceptance Criteria` items map to `requirement`, `Decision` and `Consequences` items map to `constraint`, `Out of Scope` items map to `out_of_scope`, and repeated runs on identical inputs yield identical IDs and items.
+   - **Then** ADR `Decision` maps to `constraint` (`enabled: true`), ADR `Consequences` map to `constraint` with `enabled: false`, at most 15 items are `enabled: true`, the overflow items remain present with `enabled: false`, `autoDisabledCount` reflects the disabled count, and the UI notifies the user.
 
 4. **Editing and Persisting the Spec Contract**
    - **Given** an existing `SpecContract` at `version: 1` for `PROJ-101`,
-   - **When** a user adds an `edge_case` item, updates a `requirement` description, disables an `out_of_scope` item, and saves the contract,
+   - **When** a user adds an `edge_case` item, updates a `requirement` description, enables or disables an item, and saves the contract,
    - **Then** the persisted `SpecContract` reflects all edits, `version` increments to `2`, `updatedAt` updates, and reopening the panel loads `version: 2`.
 
 ---
@@ -244,10 +251,10 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
 ### 3.2 Unified Diff Staging
 
 **Observable Behavior:**
-- All diff inputs—regardless of channel—pass through **one unified staging pipeline**:
-  1. **Manual Paste**: User pastes unified diff text in the Jira Issue Panel and submits.
-  2. **One-Click Sample Diff**: User clicks **Load Sample Diff** in the Jira Issue Panel to stage a realistic built-in sample diff for testing.
-  3. **External IDE Push**: An IDE agent calls the Forge MCP tool `stage-diff` with `issueKey` and raw unified diff text.
+- All diff inputs pass through **one unified staging pipeline**:
+  1. **Manual Paste**: User pastes unified diff text in the Jira Issue Panel and submits (`source: 'manual_paste'`).
+  2. **One-Click Demo Scenario**: User clicks **Load Demo Scenario** in the Jira Issue Panel (`source: 'demo_scenario'`), which stages a matched sample contract, realistic sample diff, and sample audit together on the active Jira issue (see Section 3.3).
+  3. **External IDE Push**: An IDE agent calls the Forge MCP tool `stage-diff` with `issueKey` and raw unified diff text (`source: 'mcp_ide'`).
 - Before storage, the unified pipeline:
   - Normalizes git diff headers (`a/` and `b/` prefixes) to extract `StagedFileSummary[]`.
   - Strips lockfiles, binary file diff sections, and minified/single-line bloat hunks, recording removed paths in `strippedFiles`.
@@ -263,37 +270,34 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
    - **When** the user submits the staged diff,
    - **Then** `StagedDiff` is persisted with `source: 'manual_paste'`, a valid ISO-8601 `stagedAt` timestamp, parsed `files`, and `truncated: false` (when under 180 KiB).
 
-6. **One-Click Sample Diff Staging**
-   - **Given** a Jira issue `PROJ-101` open in the SpecGate panel,
-   - **When** the user clicks the **Load Sample Diff** action,
-   - **Then** the built-in sample diff is processed by the same unified staging pipeline and persisted with `source: 'sample_diff'` and a fresh `stagedAt` timestamp, ready for immediate auditing.
-
-7. **Lockfile & Binary Stripping**
+6. **Lockfile & Binary Stripping**
    - **Given** an incoming unified diff containing changes to `src/app.js`, `package-lock.json`, `pnpm-lock.yaml`, and a binary image (`GIT binary patch`),
    - **When** the diff enters the unified staging pipeline from any source,
    - **Then** `src/app.js` remains in `diffText` and `files`, while `package-lock.json`, `pnpm-lock.yaml`, and the binary patch are absent from `diffText` and listed in `strippedFiles`.
 
-8. **180 KiB Storage Cap & UI Truncation Notice**
+7. **180 KiB Storage Cap & UI Truncation Notice**
    - **Given** a sanitized unified diff whose UTF-8 byte size exceeds `184,320` bytes (180 KiB),
    - **When** staged via the unified pipeline,
    - **Then** `storedBytes` is `<= 184,320`, `truncated` is `true`, `originalBytes` preserves the pre-sanitization size, storage succeeds without breaching Forge KVS's 240 KiB limit, and the Jira Issue Panel renders a visible truncation notice.
 
-9. **Agent-Facing Per-File Diff Cap**
+8. **Agent-Facing Per-File Diff Cap**
    - **Given** a `StagedDiff` containing a single file `src/generated-bundle.js` whose diff exceeds `16,384` bytes (16 KiB),
    - **When** `get-diff-file` is invoked for `src/generated-bundle.js`,
    - **Then** the returned `diffText` is `<= 16,384` UTF-8 bytes, `fileTruncated` is `true`, and `get-diff-summary` continues to list all staged files with line counts without raw diff bloat.
 
 ---
 
-### 3.3 Rovo Agent Audit (`SpecGate Auditor`) & Sample Audit
+### 3.3 Rovo Agent Audit (`SpecGate Auditor`) & One-Click Demo Scenario
 
 **Observable Behavior:**
 - The Jira Issue Panel provides:
   - An **Audit with SpecGate Auditor** button (when `rovo.isEnabled()` is `true`),
-  - A **Load Sample Audit** button (stages/runs a built-in realistic audit payload through the exact same deterministic validator, tagged `origin: 'sample'` and clearly labeled `Sample Audit`),
-  - A **permanent "Rovo not responding?" hint** (visible even when `rovo.isEnabled()` is `true`, because tenant-level `rovo.isEnabled()` can return `true` even when Rovo is inactive in Jira), guiding the user to **Load Sample Audit** or IDE MCP **`submit-verification`**.
-- When `rovo.isEnabled()` is `false`, the panel disables/replaces the Rovo launch control with an informative notice while keeping **Load Sample Audit**, Spec Contract editing, Diff Staging, and MCP audit display functional.
-- When `rovo.isEnabled()` is `true` and both an active `SpecContract` and a `StagedDiff` exist, clicking **Audit with SpecGate Auditor** calls `rovo.open()` targeted at `SpecGate Auditor` with context referencing `issueKey`.
+  - A single **Load Demo Scenario** button replacing separate sample buttons—staging a coherent, matched sample `SpecContract`, `StagedDiff` (via the unified pipeline), and `AuditReport` (validated through the shared deterministic validator, tagged `origin: 'sample'`) on **any** Jira issue so judges can evaluate SpecGate end-to-end without seeded data or Rovo availability,
+  - A **permanent "Rovo not responding?" hint** (visible even when `rovo.isEnabled()` is `true`, because tenant-level `rovo.isEnabled()` can return `true` even when Rovo is inactive in Jira), guiding the user to **Load Demo Scenario** or IDE MCP **`submit-verification`**.
+- When `rovo.isEnabled()` is `false`, the panel disables/replaces the Rovo launch control with an informative notice while keeping **Load Demo Scenario**, Spec Contract editing, Diff Staging, and MCP audit display functional.
+- **Fresh Run Creation on Re-Audit**:
+  - When `rovo.isEnabled()` is `true` and both an active `SpecContract` and a `StagedDiff` exist, clicking **Audit with SpecGate Auditor** FIRST invokes a backend resolver (`start-audit-run`) to allocate a fresh `runId` bound to `(issueKey, contractVersion, diffStagedAt, origin: 'rovo')` and set it as the active run, BEFORE calling `rovo.open()` with `issueKey` and `runId` context.
+  - Because `runId` is fresh, clicking **Audit with SpecGate Auditor** again after an earlier audit resets `remainingItemIds` to all active contract items instead of merging into the prior run.
 
 #### 3.3.1 `SpecGate Auditor` Agent Contract (`rovo:agent` + `rovo:action`)
 
@@ -302,7 +306,7 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
   1. `get-spec-contract` (`issueKey: string`) — returns the active enabled `SpecItem[]` and `contractVersion`.
   2. `get-diff-summary` (`issueKey: string`) — returns staged diff metadata and `files[]` (`filePath`, `addedLineCount`, `removedLineCount`).
   3. `get-diff-file` (`issueKey: string`, `filePath: string`) — returns sanitized hunks for one file capped at 16 KiB.
-  4. `submit-audit` (`payload: string`) — listed **ONLY** on `SpecGate Auditor` (never on `rovo:mcp`); tags `origin: 'rovo'`, merges the batch into the active audit, runs deterministic evidence validation, and returns `submittedItemIds`, `remainingItemIds`, and current `counts` (or `SchemaErrorResponse` with `retryHint`).
+  4. `submit-audit` (`payload: string`) — listed **ONLY** on `SpecGate Auditor` (never on `rovo:mcp`); tags `origin: 'rovo'`, resolves the active `runId` (or creates one if none exists for the current contract/diff), writes each validated item verdict to its independent per-item key (`audit:<issueKey>:<runId>:<itemId>`), and returns the recomputed `submittedItemIds`, `remainingItemIds`, and `counts` (or `SchemaErrorResponse` with `retryHint`).
 - **Prompt & Verdict Rules**:
   - `Satisfied`:
     - For `requirement` / `constraint` / `edge_case`: code implements/enforces the item; MUST cite `filePath` and a single short added line (`snippet`).
@@ -310,32 +314,32 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
   - `Drifted`: code partially addresses, diverges from, or omits the spec item. If code evidence exists, cite one short added line; if absent, omit `filePath` and `snippet`.
   - `Conflict`: code contradicts the item or violates an `out_of_scope` item; MUST cite `filePath` and a single short added line (`snippet`).
   - **Batching**: Submit **3–5 items per `submit-audit` call** and repeat until `remainingItemIds` is empty.
-  - **Snippet Discipline**: Cite **one short added line (~120 characters or less)** verbatim without leading `+` or `-` markers; do not rely on guessed `lineRange`.
+  - **Snippet Discipline**: Cite **one short added line (`12–120` characters, meaningful non-punctuation code)** copied verbatim (case-sensitive) from the `+` line in `get-diff-file`, **without** leading `+` or `-` markers; do not supply guessed `lineRange`.
   - **Terse Reason Discipline**: Keep `reason` concise (**<= 160 characters**) to prevent mid-generation JSON truncation.
 
 **Acceptance Criteria:**
 
-10. **Rovo Availability Guard & Permanent Fallback Hint**
-    - **Given** a Jira context where `rovo.isEnabled()` returns `false` OR returns `true` at the tenant level while Rovo is inactive in Jira,
-    - **When** the SpecGate Jira Issue Panel renders,
-    - **Then** `rovo.open()` is never called automatically when `isEnabled()` is `false`, a clear unavailable notice is shown when disabled, and a permanent `"Rovo not responding?"` hint pointing to **Load Sample Audit** and MCP `submit-verification` is always visible.
+9. **Rovo Availability Guard & Permanent Fallback Hint**
+   - **Given** a Jira context where `rovo.isEnabled()` returns `false` OR returns `true` at the tenant level while Rovo is inactive in Jira,
+   - **When** the SpecGate Jira Issue Panel renders,
+   - **Then** `rovo.open()` is never called automatically when `isEnabled()` is `false`, a clear unavailable notice is shown when disabled, and a permanent `"Rovo not responding?"` hint pointing to **Load Demo Scenario** and MCP `submit-verification` is always visible.
 
-11. **Launching SpecGate Auditor**
-    - **Given** `rovo.isEnabled()` returns `true` and `PROJ-101` has an active `SpecContract` and a `StagedDiff`,
-    - **When** the user clicks **Audit with SpecGate Auditor**,
-    - **Then** `rovo.open()` is invoked for `SpecGate Auditor` with context referencing `PROJ-101`.
+10. **Fresh Run Allocation Before Launching SpecGate Auditor (Re-Audit Safe)**
+    - **Given** `PROJ-101` already completed an earlier `rovo` audit for `(contractVersion: 1, diffStagedAt: T1)` and `rovo.isEnabled()` is `true`,
+    - **When** the user clicks **Audit with SpecGate Auditor** again,
+    - **Then** the panel calls the backend resolver to create a new `runId` before calling `rovo.open()`, and `remainingItemIds` for that new run contains all enabled contract items rather than returning empty from the old run.
 
-12. **One-Click Sample Audit**
-    - **Given** `PROJ-101` has an active `SpecContract` and a `StagedDiff` (such as from **Load Sample Diff**),
-    - **When** the user clicks **Load Sample Audit**,
-    - **Then** the canned audit payload runs through the shared deterministic evidence validator, persists an `AuditReport` with `origin: 'sample'`, and renders a clear `Sample Audit` origin label in the panel.
+11. **One-Click Load Demo Scenario on Any Issue**
+    - **Given** any Jira issue `ANY-999` with no pre-existing contract, diff, or audit,
+    - **When** the user clicks **Load Demo Scenario**,
+    - **Then** SpecGate stages a matched sample `SpecContract`, processes the sample `StagedDiff` through the unified pipeline (`source: 'demo_scenario'`), validates the matched sample audit through the shared deterministic validator (`origin: 'sample'`), and displays a coherent verified report (including `Satisfied`, `Drifted`, `out_of_scope` `Satisfied`, and `Conflict` examples) ready for Human Sign-Off.
 
-13. **Incremental Batch Merging & Actionable Retry Error**
-    - **Given** an active `SpecContract` with 6 enabled items (`REQ-1..3`, `CON-1..2`, `EDGE-1`) and `SpecGate Auditor` calls `submit-audit` with 3 items in batch 1 and 3 items in batch 2,
-    - **When** batch 1 succeeds and batch 2 arrives (or batch 2 is truncated malformed JSON),
-    - **Then** batch 1 returns `submittedItemIds` of length 3 and `remainingItemIds` of length 3 while preserving batch 1 results; if batch 2 is malformed JSON, the backend returns a `SchemaErrorResponse` whose `retryHint` tells the agent which items remain and to retry in a smaller batch (1–3 items) with shorter reasons; once batch 2 succeeds, all 6 items are merged into one `AuditReport`.
+12. **Incremental Parallel-Safe Batch Merging & Actionable Retry Error**
+    - **Given** an active `SpecContract` with 6 enabled items (`REQ-1..3`, `CON-1..2`, `EDGE-1`) and `SpecGate Auditor` issues two parallel `submit-audit` calls carrying 3 items each for the active `runId`,
+    - **When** each call writes its verdicts to independent `audit:<issueKey>:<runId>:<itemId>` keys,
+    - **Then** neither batch overwrites the other, reading the `AuditReport` assembles all 6 items with `remainingItemIds: []`; if a batch payload is malformed JSON, the backend returns a `SchemaErrorResponse` whose `retryHint` lists `remainingItemIds` and instructs retrying with 1–3 items and shorter reasons.
 
-14. **Primitive Action Input & Fence Stripping**
+13. **Primitive Action Input & Fence Stripping**
     - **Given** `submit-audit` receives a primitive `string` payload wrapped in ```` ```json ... ``` ```` markdown fences,
     - **When** the backend processes the action input,
     - **Then** the fences are stripped prior to `JSON.parse`, schema validation runs, and on valid structure the batch proceeds to deterministic evidence validation with `origin: 'rovo'`.
@@ -345,34 +349,42 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
 ### 3.4 Deterministic Evidence Validation
 
 **Observable Behavior:**
-- Both `submit-audit` (`origin: 'rovo'`), `submit-verification` (`origin: 'ide-self-audit'`), and **Load Sample Audit** (`origin: 'sample'`) call **one shared deterministic backend validation function** against the active `SpecContract` (enabled items) and `StagedDiff`.
+- `submit-audit` (`origin: 'rovo'`), `submit-verification` (`origin: 'ide-self-audit'`), and **Load Demo Scenario** (`origin: 'sample'`) all call **one shared deterministic backend validation function** against the active `SpecContract` (enabled items) and `StagedDiff`.
 - **Preprocessing**:
   - Normalize `filePath` by stripping leading `a/` or `b/` git diff prefixes.
   - Strip leading `+` or `-` diff markers (per line) from `snippet` before whitespace normalization (collapsing consecutive whitespace to single spaces and trimming).
   - Ignore any client-supplied `lineRange`.
-- **Line-Level Matching & Backend `lineRange` Computation**:
+- **Non-Trivial Case-Sensitive Line Matching & Backend `lineRange` Computation**:
+  - A non-empty `snippet` MUST have length **>= 12 characters** and contain at least **6 alphanumeric characters** (`[A-Za-z0-9]`). Trivial snippets (e.g., `"}"`, `"return;"`, `"true"`) fail validation even if found in a hunk.
   - Locate the cited `filePath` in `StagedDiff`.
   - Parse each hunk's new-file start line from `@@ -oldStart,oldCount +newStart,newCount @@` and track exact new-file line numbers for every added (`+`) line.
-  - Match the normalized `snippet` against **individual added (`+`) lines** in that file's hunks (and across consecutive added lines if multi-line).
-  - On match, compute `lineRange` deterministically from the matched new-file line number(s) (e.g., `'L42'` for a single line or `'L42-L44'` for consecutive lines). On non-match or no-citation items, set `lineRange: null`.
+  - Match the normalized `snippet` as a **case-sensitive** substring against **individual added (`+`) lines** in that file's hunks (and across consecutive added lines if multi-line).
+  - On match, compute `lineRange` deterministically from the matched new-file line number(s) (e.g., `'L42'` or `'L42-L44'`). On non-match or no-citation items, set `lineRange: null`.
 - **Verdict- and Category-Dependent Validation Matrix**:
-  - **Coverage check**: Any enabled `SpecItem` missing from the merged batches for `(issueKey, contractVersion, diffStagedAt, origin)` is surfaced as `proposedVerdict: 'Missing'`, `verdict: 'Unverified Evidence'`, `evidenceValid: false`, `lineRange: null`, and `validationError` noting missing coverage.
+  - **Coverage check**: On `AuditReport` read, any enabled `SpecItem` missing a verdict key under `audit:<issueKey>:<runId>:<itemId>` is surfaced as `proposedVerdict: 'Missing'`, `verdict: 'Unverified Evidence'`, `evidenceValid: false`, `confirmationRequired: false`, `lineRange: null`, and `validationError` noting missing coverage.
   - **`requirement` / `constraint` / `edge_case`**:
-    - `Satisfied` or `Conflict`: valid `filePath` AND matching added-line `snippet` are **required**. If either fails or is empty -> downgrade to `Unverified Evidence` (`evidenceValid: false`, `lineRange: null`).
+    - `Satisfied` or `Conflict`: valid `filePath` AND non-trivial case-sensitive added-line `snippet` are **required**. If either fails or is empty -> downgrade to `Unverified Evidence` (`evidenceValid: false`, `lineRange: null`).
     - `Drifted`: `filePath` and `snippet` are **optional**.
       - If omitted/empty -> preserve `verdict: 'Drifted'`, `evidenceValid: true`, `confirmationRequired: true`, `displayStatus: 'Drifted (absence, human to confirm)'`, `lineRange: null`.
-      - If provided -> validate `filePath` and `snippet`; if valid, preserve `Drifted` with computed `lineRange`; if invalid, downgrade to `Unverified Evidence`.
+      - If provided -> validate `filePath` and `snippet`; if valid, preserve `Drifted` with computed `lineRange` and `confirmationRequired: false`; if invalid, downgrade to `Unverified Evidence`.
   - **`out_of_scope`**:
-    - `Satisfied`: means nothing touched the excluded area -> **no citation required**. If omitted, preserve `Satisfied` (`evidenceValid: true`, `lineRange: null`). If a citation IS provided, validate it (downgrade to `Unverified Evidence` if invalid).
-    - `Conflict`: violation of an out-of-scope boundary -> valid `filePath` AND matching added-line `snippet` are **required**. Failure downgrades to `Unverified Evidence`.
+    - `Satisfied`: means nothing touched the excluded area -> **no citation required**.
+      - If omitted/empty -> preserve `verdict: 'Satisfied'`, `evidenceValid: true`, `confirmationRequired: true`, `displayStatus: 'Satisfied (no changes detected, human to confirm)'`, `lineRange: null`.
+      - If a citation IS provided -> validate it (downgrade to `Unverified Evidence` if invalid).
+    - `Conflict`: violation of an out-of-scope boundary -> valid `filePath` AND non-trivial added-line `snippet` are **required**. Failure downgrades to `Unverified Evidence`.
     - `Drifted`: follows the optional-citation `Drifted` rule above.
 
 **Acceptance Criteria:**
 
-15. **Valid Single-Line Citation with Stripped `+` Marker & Computed `lineRange`**
+14. **Valid Single-Line Citation with Stripped `+` Marker & Computed `lineRange`**
     - **Given** a `StagedDiff` with `src/auth/token.js` hunk `@@ -10,2 +10,3 @@` where line 12 is `+  const ttlSeconds = 900;`, and an audit item citing `filePath: "src/auth/token.js"`, `snippet: "+ const   ttlSeconds = 900;"`, and a hallucinated `lineRange: "L999"`,
     - **When** deterministic evidence validation runs,
-    - **Then** the leading `+` is stripped, whitespace normalization matches individual added line 12, `evidenceValid` is `true`, and `lineRange` is computed as `'L12'` (ignoring `'L999'`).
+    - **Then** the leading `+` is stripped, whitespace normalization matches individual added line 12 (length >= 12, >= 6 alphanumeric, case-sensitive), `evidenceValid` is `true`, and `lineRange` is computed as `'L12'` (ignoring `'L999'`).
+
+15. **Trivial or Case-Mismatched Snippets Rejected**
+    - **Given** a `Satisfied` submission citing `snippet: "return;"` (too short / < 6 alphanumeric) OR `snippet: "const TTLSECONDS = 900;"` (case mismatch against `const ttlSeconds = 900;`),
+    - **When** deterministic evidence validation runs,
+    - **Then** validation fails and downgrades `verdict` to `'Unverified Evidence'` with a `validationError` stating the length/alphanumeric or case-sensitive mismatch.
 
 16. **`Drifted` Without Citation Preserved for Human Confirmation**
     - **Given** a `requirement` item `REQ-2` submitted with `verdict: "Drifted"` and empty `filePath` and `snippet` because the feature was omitted from the diff,
@@ -384,10 +396,10 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
     - **When** deterministic evidence validation runs,
     - **Then** `verdict` is downgraded to `'Unverified Evidence'`, `evidenceValid` is `false`, and `validationError` identifies the invalid citation.
 
-18. **`out_of_scope` `Satisfied` vs `Conflict`**
+18. **`out_of_scope` Absence `Satisfied` vs `Conflict`**
     - **Given** an `out_of_scope` item `OOS-1` ("Do not modify billing webhooks"),
-    - **When** an audit submits `verdict: "Satisfied"` with empty `filePath` and `snippet`, **Then** `verdict` remains `'Satisfied'` with `evidenceValid: true`;
-    - **When** an audit submits `verdict: "Conflict"` without a valid added-line citation, **Then** `verdict` is downgraded to `'Unverified Evidence'`.
+    - **When** an audit submits `verdict: "Satisfied"` with empty `filePath` and `snippet`, **Then** `verdict` remains `'Satisfied'`, `confirmationRequired` is `true`, `displayStatus` is `'Satisfied (no changes detected, human to confirm)'`, and `lineRange` is `null`;
+    - **When** an audit submits `verdict: "Conflict"` without a valid non-trivial added-line citation, **Then** `verdict` is downgraded to `'Unverified Evidence'`.
 
 19. **Hallucinated File Path or Context/Deleted Snippet Downgraded**
     - **Given** a `Satisfied` or `Conflict` submission citing a `filePath` not in `StagedDiff.files`, OR a `snippet` appearing only in deleted (`-`) or unchanged context lines rather than added (`+`) lines,
@@ -395,7 +407,7 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
     - **Then** `verdict` is downgraded to `'Unverified Evidence'`, `evidenceValid` is `false`, `lineRange` is `null`, and `validationError` describes the mismatch.
 
 20. **Channel-Enforced Origin Tagging**
-    - **Given** submissions arriving via `submit-audit` (`rovo:agent`), `submit-verification` (`rovo:mcp`), and **Load Sample Audit** (UI action),
+    - **Given** submissions arriving via `submit-audit` (`rovo:agent`), `submit-verification` (`rovo:mcp`), and **Load Demo Scenario** (UI action),
     - **When** each passes through the shared validation function,
     - **Then** the resulting `AuditReport.origin` is `'rovo'`, `'ide-self-audit'`, and `'sample'` respectively, regardless of any payload field.
 
@@ -451,7 +463,7 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
   3. **`submit-verification`**:
      - Listed **ONLY** under `rovo:mcp` tools (distinct from `SpecGate Auditor`'s `submit-audit` action).
      - Input: `payload` (`string`, JSON matching the Audit Batch Input Payload; markdown fences stripped before parsing).
-     - Behavior: Validates payload schema, merges batch into the active audit, executes the shared deterministic backend evidence validation against the active `SpecContract` and `StagedDiff`, tags `origin: 'ide-self-audit'`, persists `AuditReport`, and returns progress + the verified `AuditReport` (or `SchemaErrorResponse` with `retryHint` on invalid input or missing contract/diff).
+     - Behavior: Validates payload schema, starts a fresh `runId` if `newRun: true` (or no active run matches the current contract/diff), persists each validated item verdict to `audit:<issueKey>:<runId>:<itemId>`, tags `origin: 'ide-self-audit'`, and returns the assembled `AuditReport` (or `SchemaErrorResponse` with `retryHint` on invalid input or missing contract/diff).
 
 **Acceptance Criteria:**
 
@@ -481,6 +493,6 @@ All collected source documents (Jira issue text/ADF and Confluence storage XHTML
 
 | Priority | Scope | Notes |
 | :--- | :--- | :--- |
-| **P0** | `3.2` Diff Staging (manual paste, Load Sample Diff, 180 KiB storage cap, 16 KiB per-file agent cap)<br>`3.4` Deterministic Evidence Validation (fixes 1–4: verdict/category rules, separate action keys, backend-computed `lineRange`, single-line `+`/`-`-stripped matching, incremental batching)<br>`3.3` Rovo Agent Audit (`SpecGate Auditor` + Load Sample Audit + permanent `"Rovo not responding?"` hint)<br>`3.5` Human Sign-Off & Jira Traceability Write-Back (including AC23 stale detection and invocation-context `signedOffBy`) | Core end-to-end demo and test-first slice (`src/core/` diff parser & evidence validator first). |
-| **P1** | `3.6` Forge MCP Exposure (`get-spec-contract`, `stage-diff`, `submit-verification`) + Jira Cloud MCP identity verification | Enables external IDE workflow and `ide-self-audit`. |
-| **P2** | `3.1` Teamwork Graph Discovery | Build Jira + explicit Confluence links + Confluence CQL + deterministic extraction first; layer Teamwork Graph discovery on top with automatic fallback. |
+| **P0** | `3.1` Jira-issue deterministic extraction, manual add/edit/save (AC3, AC4), ADR `Consequences` & 15-item cap, and explicit Confluence links<br>`3.2` Diff Staging (manual paste, 180 KiB storage cap, 16 KiB per-file agent cap)<br>`3.4` Deterministic Evidence Validation (verdict/category rules, separate action keys, backend-computed `lineRange`, non-trivial case-sensitive line matching, per-item KVS storage `audit:<issue>:<run>:<itemId>`)<br>`3.3` Rovo Agent Audit (`SpecGate Auditor`, `start-audit-run` fresh `runId`, **Load Demo Scenario**, permanent `"Rovo not responding?"` hint)<br>`3.5` Human Sign-Off & Jira Traceability Write-Back (AC23 stale detection, invocation-context `signedOffBy`, comment-write scope) | Core end-to-end demo and test-first slice (`src/core/` diff parser & evidence validator first). |
+| **P1** | `3.1` Confluence CQL fallback discovery<br>`3.6` Forge MCP Exposure (`get-spec-contract`, `stage-diff`, `submit-verification`) + Jira Cloud MCP identity verification | Enables CQL discovery fallback and external IDE workflow (`ide-self-audit`). |
+| **P2** | `3.1` Teamwork Graph discovery for related-but-unlinked specs | Layers Teamwork Graph discovery on top of P0/P1 extraction and fallback. |

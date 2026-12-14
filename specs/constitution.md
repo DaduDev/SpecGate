@@ -15,13 +15,16 @@ This document codifies the immutable architectural, platform, security, and proc
 
 ---
 
-## 2. Primitive Inputs, Incremental Submissions & Defensive Parsing
+## 2. Primitive Inputs, Incremental Run State & Defensive Parsing
 
 - Every Forge `action` (for Rovo Agent actions and `rovo:mcp` tool inputs) MUST accept only primitive input types (`string`, `number`, `boolean`) at the manifest/interface boundary—specifically `string` for structured JSON payloads.
 - Before calling `JSON.parse` on any serialized payload string, the backend MUST strip surrounding markdown code fences (e.g., ```` ```json ... ``` ```` or ```` ``` ... ``` ````) and surrounding whitespace.
 - Every input payload MUST be validated against an explicit schema after parsing.
 - Invalid JSON or schema violations MUST return a structured error object (containing an error code, human-readable message, field-level/schema diagnostics, and an actionable retry hint instructing the agent to submit smaller batches with terse reasons) rather than throwing an unhandled runtime exception or silently coercing malformed data.
-- Audit submissions MUST support incremental batching (recommended **3–5 items** per call) merged into an audit keyed by `(issueKey, contractVersion, diffStagedAt, origin)` so Rovo output-length truncation does not invalidate an entire audit.
+- **Incremental, Parallel-Safe Run Persistence**:
+  - Audit submissions MUST support incremental batching (recommended **3–5 items** per call) scoped to an explicit `runId` bound to `(issueKey, contractVersion, diffStagedAt, origin)`.
+  - Starting a new audit from the Jira Issue Panel MUST initialize a fresh `runId` before invoking `rovo.open()` so re-audits never collide with or short-circuit against a prior completed run.
+  - Because agents may invoke actions in parallel, the backend MUST NOT perform read-modify-write updates on a single shared verdict list. Each validated item verdict MUST be persisted under its own independent KVS key (`audit:<issueKey>:<runId>:<itemId>`), and the aggregate `AuditReport` MUST be computed deterministically on read.
 
 ---
 
@@ -40,22 +43,22 @@ This document codifies the immutable architectural, platform, security, and proc
 ## 4. Deterministic Backend Evidence Validation
 
 - **Never trust an LLM to verify its own citations or line numbers.**
-- Every audit submission—whether from the `SpecGate Auditor` Rovo Agent (`submit-audit` -> `origin: 'rovo'`), an external IDE via MCP (`submit-verification` -> `origin: 'ide-self-audit'`), or the panel's built-in sample audit (`origin: 'sample'`)—MUST route through **one shared deterministic backend validation function**.
+- Every audit submission—whether from the `SpecGate Auditor` Rovo Agent (`submit-audit` -> `origin: 'rovo'`), an external IDE via MCP (`submit-verification` -> `origin: 'ide-self-audit'`), or the one-click Demo Scenario (`origin: 'sample'`)—MUST route through **one shared deterministic backend validation function**.
 - Channel identity MUST be enforced by separate manifest endpoints (`submit-audit` declared ONLY on `rovo:agent`; `submit-verification` declared ONLY under `rovo:mcp` tools), ignoring any client-supplied origin claim.
 - **Verdict- and Category-Dependent Evidence Rules**:
   - For `requirement`, `constraint`, and `edge_case` items:
-    - `Satisfied` or `Conflict`: a valid `filePath` AND a `snippet` matching an added (`+`) line in that file's staged diff are **required**. Failure downgrades the verdict to `Unverified Evidence`.
-    - `Drifted`: `filePath` and `snippet` are **optional**. If provided, they MUST pass validation (otherwise downgraded to `Unverified Evidence`). If absent, preserve `Drifted` and mark it as `"Drifted (absence, human to confirm)"` (never `Unverified Evidence`).
+    - `Satisfied` or `Conflict`: a valid `filePath` AND a valid `snippet` matching an added (`+`) line in that file's staged diff are **required**. Failure downgrades the verdict to `Unverified Evidence`.
+    - `Drifted`: `filePath` and `snippet` are **optional**. If provided, they MUST pass validation (otherwise downgraded to `Unverified Evidence`). If absent, preserve `Drifted`, set `confirmationRequired: true`, and surface `"Drifted (absence, human to confirm)"` (never `Unverified Evidence`).
   - For `out_of_scope` items:
-    - `Satisfied`: means no staged change touched the excluded area; **no citation is required** (if a citation is provided, validate it).
+    - `Satisfied`: means no staged change touched the excluded area; **no citation is required**. When omitted, preserve `Satisfied`, set `confirmationRequired: true`, and surface `"Satisfied (no changes detected, human to confirm)"`. If a citation IS provided, validate it (downgrade to `Unverified Evidence` if invalid).
     - `Conflict`: indicates an out-of-scope violation and **requires** a valid `filePath` and `snippet` in an added (`+`) line; failure downgrades to `Unverified Evidence`.
     - `Drifted`: follows the optional-citation `Drifted` rule above.
-- **Line-Level Snippet Matching & Backend Line Numbers**:
+- **Non-Trivial Case-Sensitive Line Matching & Backend Line Numbers**:
   - Before matching a cited `snippet`, strip any leading `+` or `-` diff marker (per line) and normalize whitespace.
-  - Match against **individual added (`+`) lines** in the cited `filePath` (and consecutive added lines for multi-line snippets).
+  - A valid `snippet` MUST be at least **12 characters** long, contain at least **6 alphanumeric characters** (`[A-Za-z0-9]`), and match as a **case-sensitive** substring against individual added (`+`) lines in the cited `filePath` (or consecutive added lines for multi-line snippets).
   - Always **ignore any agent-supplied `lineRange`**; compute `lineRange` deterministically on the backend from the matched hunk's new-file line offset.
 - **Coverage Check**:
-  - After merging each submitted batch, evaluate every enabled item in the active `SpecContract`. Any active item not yet present in the merged audit MUST automatically be surfaced as `Unverified Evidence` (`proposedVerdict: 'Missing'`) until supplied by a subsequent batch.
+  - When assembling an `AuditReport` for a `runId`, evaluate every enabled item in the active `SpecContract`. Any active item without a persisted verdict key for that `runId` MUST automatically be surfaced as `Unverified Evidence` (`proposedVerdict: 'Missing'`).
 
 ---
 
@@ -63,10 +66,10 @@ This document codifies the immutable architectural, platform, security, and proc
 
 - **`src/core/` (Pure Domain Logic)**:
   - MUST contain **zero** `@forge/*` imports (no `@forge/api`, `@forge/kvs`, `@forge/resolver`, `@forge/react`, `@forge/bridge`, etc.) and no Atlassian runtime globals.
-  - Houses all pure domain logic: deterministic spec contract extraction (heading/label/ADR parsing), contract merging, diff parsing/sanitization/size-capping, payload fence-stripping and schema validation, incremental audit merging, deterministic evidence & line-number verification, audit origin tagging, and Jira traceability comment formatting.
+  - Houses all pure domain logic: deterministic spec contract extraction (heading/label/ADR parsing and enabled-item capping), contract merging, diff parsing/sanitization/size-capping, payload fence-stripping and schema validation, deterministic evidence & line-number verification, `AuditReport` assembly, audit origin tagging, and Jira traceability comment formatting.
   - MUST be **100% unit-tested locally** using Node.js's built-in test runner (`node --test`).
 - **`src/forge/` (Thin Runtime Glue)**:
-  - Contains only Forge platform adapters and entrypoints: UI Kit (`render: native`) Jira Issue Panel components, Forge resolvers, Rovo action/MCP handlers, `@forge/kvs` storage wrappers, Forge invocation-context identity extraction (e.g., `signedOffBy` from `context.accountId`), and Jira/Confluence/Teamwork Graph API clients.
+  - Contains only Forge platform adapters and entrypoints: UI Kit (`render: native`) Jira Issue Panel components, Forge resolvers, Rovo action/MCP handlers, per-item `@forge/kvs` storage wrappers, Forge invocation-context identity extraction (e.g., `signedOffBy` from `context.accountId`), and Jira/Confluence/Teamwork Graph API clients.
   - Delegates all business rules, validation, and formatting to `src/core/`.
 
 ---
