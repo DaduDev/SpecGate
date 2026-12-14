@@ -1,0 +1,182 @@
+# SpecGate Implementation Tasks
+
+**Start Date:** 2026-12-14  
+**Target Submission:** 2026-12-21  
+**Hard Deadline:** 2026-12-22 12:00 PM PT  
+**Priority Legend:** `P0` = Core demo & gate loop | `P1` = CQL fallback & MCP IDE workflow | `P2` = Teamwork Graph discovery
+
+> **Execution Rule:** Every task is scoped to **<= 45 minutes**, maps to `specs/spec.md` / `specs/constitution.md`, and carries an explicit verification command. Do not skip Phase 1 go/no-go gates before writing dependent Phase 3/4 code.
+
+---
+
+## Schedule Overview
+
+| Phase | Dates | Focus |
+| :--- | :--- | :--- |
+| **Phase 1: Platform Spike** | Dec 14 – Dec 15 (Time-box: 1 day) | Validate unverified Forge/Rovo/MCP/TWG/KVS behaviors on Jira Cloud dev site |
+| **Phase 2: Pure Core (`src/core/`)** | Dec 15 – Dec 16 | Test-first implementation of pure domain logic + `node --test` suite |
+| **Phase 3: Forge Adapters & Actions (`src/forge/`)** | Dec 17 – Dec 18 | KVS persistence, Jira/Confluence/TWG clients, resolvers, `submit-audit`, `rovo:mcp` |
+| **Phase 4: UI Kit Panel, Sign-Off, Demo & README** | Dec 19 – Dec 20 | `render: native` UI Kit panel, polling, Load Demo Scenario, Sign-Off, Judge README |
+| **Phase 5: Submission & Packaging** | Dec 20 – Dec 21 (Dec 22 AM buffer) | Distribution link, fresh-site install test, demo script & video, Devpost submission |
+
+---
+
+## Phase 1: Platform Spike (Time-box: 1 Day — Dec 14–15)
+
+- [ ] **1.1 [P0] Verify ESM (`"type": "module"` vs `.mjs`), ESLint, and `rovo:mcp` / `app.rovo` manifest lint (`<= 30m`)**
+  - **Files:** `specgate-forge/package.json`, `specgate-forge/manifest.yml`
+  - **Spec:** Constitution §5, §6; UNVERIFIED `U1`, `U6`
+  - **Verification:** `Set-Location specgate-forge; node --test --help; npm run lint; forge lint`
+  - **Go/No-Go Gate:** `forge lint` passes with `rovo:agent`, `rovo:mcp`, `action`, and `jira:issuePanel`; `node --test` and `eslint` both accept ESM `.js` files.
+  - **Fallback Decision:** If `@forge/cli@16.1.0` rejects `app.rovo`, omit `app.rovo` until CLI upgrade; if `"type": "module"` conflicts with Forge webpack or ESLint, keep `package.json` without `"type": "module"` and use `.mjs` in `src/core/`.
+
+- [ ] **1.2 [P0] Spike `rovo:agent` + `rovo.isEnabled()` / `rovo.open()` + 16 KiB `action` response on Jira dev site (`<= 45m`)**
+  - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/src/index.js` (temporary spike probe, cleaned or kept minimal)
+  - **Spec:** Spec §3.2 (`AC8`), §3.3 (`AC9`, `AC10`); UNVERIFIED `U2`
+  - **Verification:** `Set-Location specgate-forge; forge deploy -e development --non-interactive; forge install --site <dev-site> --product jira -e development --non-interactive` and invoke `rovo.open()` in Jira issue view.
+  - **Go/No-Go Gate:** `rovo.isEnabled()` resolves, `rovo.open({ type: 'forge', agentKey, agentName, prompt })` opens `SpecGate Auditor`, and a 16 KiB `action` return payload succeeds without Rovo truncation/error.
+  - **Fallback Decision:** If `rovo.open()` fails or Rovo isn't active on the dev Jira site, rely on **Load Demo Scenario** + IDE MCP (`submit-verification`) for end-to-end verification and reduce `get-diff-file` cap (e.g., 8 KiB) if 16 KiB action responses clip, updating `specs/spec.md` first per Constitution §6.
+
+- [ ] **1.3 [P0/P1] Spike `action` payload `context` fields (`issueKey`, `accountId`) in Rovo Agent vs `rovo:mcp` (`<= 45m`)**
+  - **Files:** `specgate-forge/src/index.js`
+  - **Spec:** Spec §3.3.1, §3.6; UNVERIFIED `U3`
+  - **Verification:** Trigger spike `action` from Rovo Agent chat and via `https://mcp.atlassian.com/forge/<appId>` (after toggling tools in **Atlassian Admin > Apps > Connected apps**), inspect `forge logs -e development`.
+  - **Go/No-Go Gate:** Confirm whether `payload.context.issueKey` and `payload.context.accountId` are present in both channels.
+  - **Fallback Decision:** Always declare `issueKey` as an explicit primitive `string` input on actions (never depend solely on `context.issueKey`), and handle missing `accountId` in MCP gracefully by falling back to CQL/explicit links.
+
+- [ ] **1.4 [P0/P1] Spike `app.compatibility` (`jira` + `confluence`), `requestConfluence` CQL, and Developer Console distribution link (`<= 45m`)**
+  - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
+  - **Spec:** Spec §3.1 (`AC2`), §3.5; UNVERIFIED `U4`
+  - **Verification:** `Set-Location specgate-forge; forge lint; forge deploy -e development --non-interactive; forge install --upgrade --site <dev-site> --product jira -e development --non-interactive`, test `api.asUser().requestConfluence(route\`/wiki/rest/api/search?cql=...\`)`, and check Developer Console distribution link availability.
+  - **Go/No-Go Gate:** Cross-product `requestConfluence` succeeds from Jira panel AND distribution sharing link works without Marketplace paid-listing blocker.
+  - **Fallback Decision:** If `app.compatibility` blocks distribution link or `forge install`, drop `confluence` compatibility/scopes from `manifest.yml`, update `specs/`, and scope P0/P1 spec extraction to Jira issue content + pasted/linked spec text (keeping Confluence fetch optional if permitted).
+
+- [ ] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` availability & curated GraphQL query (`<= 45m`)**
+  - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
+  - **Spec:** Spec §3.1 (`AC1`, `AC2`), §3.6 (`AC24`); UNVERIFIED `U5`
+  - **Verification:** Query `/gateway/api/graphql/twg` (or invoke `api.asUser().requestTeamworkGraph(...)` in dev resolver) and inspect `forge logs -e development`.
+  - **Go/No-Go Gate:** Identify exact curated GraphQL query returning Jira-issue-to-Confluence-page edges on the dev site.
+  - **Fallback Decision:** Keep P2 TWG client behind a try/catch automatic fallback to explicit Confluence links + CQL (`discoveryMode: 'fallback_cql'`); do not block P0/P1 delivery on TWG schema gaps.
+
+- [ ] **1.6 [P0] Spike `@forge/kvs` `BEGINS_WITH` query & 180 KiB write/read (`<= 30m`)**
+  - **Files:** `specgate-forge/src/resolvers/index.js`
+  - **Spec:** Constitution §2, §3; UNVERIFIED `U6`
+  - **Verification:** Write 3 `audit:<issue>:<run>:<itemId>` keys + 180 KiB diff string in dev resolver, query with `BEGINS_WITH`, verify in `forge logs -e development`.
+  - **Go/No-Go Gate:** 180 KiB write succeeds under 240 KiB limit and `BEGINS_WITH` returns all 3 item keys.
+  - **Fallback Decision:** If 180 KiB metadata overhead approaches 240 KiB, lower diff cap to 160 KiB in `specs/constitution.md` and `specs/spec.md` before building Phase 2.
+
+---
+
+## Phase 2: Pure Core (`src/core/` + `node --test`) — Dec 15–16
+
+- [ ] **2.1 [P0] Implement `src/core/diffParser.js` & `diffParser.test.js` (Test-First Slice) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/diffParser.js`, `specgate-forge/src/core/__tests__/diffParser.test.js`
+  - **Spec:** Constitution §3, §5; Spec §2.2, §3.2 (`AC5`–`AC8`), §3.4 (`AC14`)
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/diffParser.test.js`
+
+- [ ] **2.2 [P0] Implement `src/core/payloadParser.js` & `payloadParser.test.js` (`<= 30m`)**
+  - **Files:** `specgate-forge/src/core/payloadParser.js`, `specgate-forge/src/core/__tests__/payloadParser.test.js`
+  - **Spec:** Constitution §2, §5; Spec §2.3, §2.5, §3.3 (`AC12`, `AC13`)
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/payloadParser.test.js`
+
+- [ ] **2.3 [P0] Implement `src/core/evidenceValidator.js` & `evidenceValidator.test.js` (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/evidenceValidator.js`, `specgate-forge/src/core/__tests__/evidenceValidator.test.js`
+  - **Spec:** Constitution §4, §5; Spec §2.3, §3.4 (`AC14`–`AC20`)
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/evidenceValidator.test.js`
+
+- [ ] **2.4 [P0] Implement `src/core/contractParser.js` & `contractParser.test.js` (headings, ADR `Consequences`, 15-item cap) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/contractParser.js`, `specgate-forge/src/core/__tests__/contractParser.test.js`
+  - **Spec:** Constitution §1, §5; Spec §2.1, §3.1, §3.1.1 (`AC1`–`AC4`)
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/contractParser.test.js`
+
+- [ ] **2.5 [P0] Implement `src/core/traceabilityFormatter.js`, `src/core/demoScenario.js` & unit tests (`<= 45m`)**
+  - **Files:** `specgate-forge/src/core/traceabilityFormatter.js`, `specgate-forge/src/core/demoScenario.js`, `specgate-forge/src/core/__tests__/traceabilityFormatter.test.js`, `specgate-forge/src/core/__tests__/demoScenario.test.js`
+  - **Spec:** Constitution §5; Spec §2.4, §3.3 (`AC11`), §3.5 (`AC21`, `AC23`)
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/*.test.js; npm run lint`
+
+---
+
+## Phase 3: Forge Adapters, Resolvers, Rovo Actions & MCP (`src/forge/`) — Dec 17–18
+
+- [ ] **3.1 [P0] Implement `src/forge/storage/kvsStore.js` (KVS schema & per-item parallel-safe audit assembly) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/forge/storage/kvsStore.js`
+  - **Spec:** Constitution §2, §3, §5; Spec §2.1–§2.4, §3.3 (`AC10`, `AC12`)
+  - **Verification:** `Set-Location specgate-forge; npm run lint`
+
+- [ ] **3.2 [P0] Implement `src/forge/clients/jiraClient.js` (issue details, remote links, comment write-back) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/forge/clients/jiraClient.js`
+  - **Spec:** Spec §3.1, §3.5 (`AC21`)
+  - **Verification:** `Set-Location specgate-forge; npm run lint`
+
+- [ ] **3.3 [P0/P1] Implement `src/forge/clients/confluenceClient.js` (P0 explicit page read + P1 CQL fallback search) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/forge/clients/confluenceClient.js`
+  - **Spec:** Spec §3.1 (`AC1`, `AC2`), §4
+  - **Verification:** `Set-Location specgate-forge; npm run lint`
+
+- [ ] **3.4 [P2] Implement `src/forge/clients/twgClient.js` (Teamwork Graph discovery with automatic fallback) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/forge/clients/twgClient.js`
+  - **Spec:** Spec §3.1 (`AC1`, `AC2`), §3.6 (`AC24`), §4
+  - **Verification:** `Set-Location specgate-forge; npm run lint`
+
+- [ ] **3.5 [P0] Implement `src/forge/services/auditService.js` (unified diff staging, contract build/save, fresh run init, shared batch validate, sign-off with `context.accountId`, demo scenario) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/forge/services/auditService.js`
+  - **Spec:** Constitution §2–§5; Spec §3.1–§3.5 (`AC1`–`AC23`)
+  - **Verification:** `Set-Location specgate-forge; npm run lint`
+
+- [ ] **3.6 [P0/P1] Wire `src/forge/handlers/resolvers.js`, `src/forge/handlers/rovoActions.js`, `src/index.js`, and final `manifest.yml` (`<= 45m`)**
+  - **Files:** `specgate-forge/src/forge/handlers/resolvers.js`, `specgate-forge/src/forge/handlers/rovoActions.js`, `specgate-forge/src/index.js`, `specgate-forge/manifest.yml`
+  - **Spec:** Constitution §1, §2, §4; Spec §3.3 (`AC10`–`AC13`), §3.5 (`AC21`), §3.6 (`AC24`–`AC27`)
+  - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint; forge deploy -e development --non-interactive`
+
+- [ ] **3.7 [P1] Verify MCP tools (`get-spec-contract`, `stage-diff`, `submit-verification`) end-to-end on Jira Cloud (`<= 45m`)**
+  - **Files:** `specgate-forge/manifest.yml` (admin toggle verification; no code edits unless bug found)
+  - **Spec:** Spec §3.6 (`AC24`–`AC27`)
+  - **Verification:** Enable tools in Atlassian Admin > Connected apps; call `get-spec-contract`, `stage-diff`, `submit-verification` via MCP client and verify `forge logs -e development` shows `origin: 'ide-self-audit'`.
+
+---
+
+## Phase 4: UI Kit Panel, Human Sign-Off, Demo Scenario & Judge README — Dec 19–20
+
+- [ ] **4.1 [P0] Build `ContractSection.jsx` & `DiffSection.jsx` (`render: native` UI Kit) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/frontend/components/ContractSection.jsx`, `specgate-forge/src/frontend/components/DiffSection.jsx`
+  - **Spec:** Spec §3.1 (`AC3`, `AC4` + `autoDisabledCount` notice), §3.2 (`AC5`–`AC7` + truncation notice)
+  - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint`
+
+- [ ] **4.2 [P0] Build `AuditSection.jsx` & `SignOffSection.jsx` (Rovo guard, `startAuditRun` + `rovo.open()`, `Load Demo Scenario`, permanent `"Rovo not responding?"` hint, Sign-Off & stale banner) (`<= 45m`)**
+  - **Files:** `specgate-forge/src/frontend/components/AuditSection.jsx`, `specgate-forge/src/frontend/components/SignOffSection.jsx`
+  - **Spec:** Spec §3.3 (`AC9`–`AC11`), §3.4 (`AC14`–`AC20`), §3.5 (`AC21`–`AC23`)
+  - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint`
+
+- [ ] **4.3 [P0] Wire `src/frontend/index.jsx` with 5s/3m bounded active-run polling + manual Refresh and deploy (`<= 45m`)**
+  - **Files:** `specgate-forge/src/frontend/index.jsx`
+  - **Spec:** Spec §3.1–§3.5; Plan §6
+  - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint; forge deploy -e development --non-interactive`; verify all workflows in Jira issue panel.
+
+- [ ] **4.4 [P0] Write Judge-focused `README.md` (architecture, Constitution invariants, `Load Demo Scenario` quickstart, Rovo & MCP setup) (`<= 45m`)**
+  - **Files:** `README.md` (root) and/or `specgate-forge/README.md`
+  - **Spec:** Constitution §1–§6; Spec §1–§4
+  - **Verification:** `git status --short`; verify all commands (`node --test`, `npm run lint`, `forge lint`) listed in README execute accurately.
+
+---
+
+## Phase 5: Submission & Final Verification — Dec 20–21 (Dec 22 AM Buffer)
+
+- [ ] **5.1 [P0] Deploy to `production` environment, verify `Runs on Atlassian` eligibility, and generate Developer Console distribution link (`<= 45m`)**
+  - **Files:** `specgate-forge/manifest.yml` (read-only check)
+  - **Spec:** Constitution §1
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/**/*.test.js; npm run lint; forge lint; forge deploy -e production --non-interactive` and copy distribution link from Atlassian Developer Console.
+
+- [ ] **5.2 [P0] Fresh-site install test on clean Jira Cloud site (verify `Load Demo Scenario`, manual paste, Sign-Off comment, and MCP tools if enabled) (`<= 45m`)**
+  - **Files:** N/A (live cloud QA)
+  - **Spec:** Spec `AC1`–`AC27`
+  - **Verification:** Install via distribution link onto a clean Jira Cloud test site; verify `Load Demo Scenario` -> Audit results -> Sign-Off Jira comment -> stale detection on new paste.
+
+- [ ] **5.3 [P0] Write 3-minute demo script and record demo video (`<= 45m`)**
+  - **Files:** `docs/demo-script.md` (optional script notes)
+  - **Spec:** Spec §3.1–§3.6
+  - **Verification:** Video clearly demonstrates: (1) Spec Contract build + edit, (2) Diff staging + lockfile strip, (3) Rovo/MCP or Demo Scenario deterministic validation catching hallucinated evidence & confirming absence-based findings, (4) Human Sign-Off Jira traceability comment.
+
+- [ ] **5.4 [P0] Prepare & submit Devpost entry (Target: Dec 21 EOD; Hard Deadline: Dec 22 12:00 PM PT) (`<= 45m`)**
+  - **Files:** N/A (Devpost portal)
+  - **Spec:** All project deliverables
+  - **Verification:** Confirm public GitHub repo URL, distribution install link, video URL, and `Runs on Atlassian` / Forge MCP details are submitted before Dec 21 EOD.
