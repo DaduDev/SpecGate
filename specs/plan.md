@@ -29,11 +29,11 @@
 | ID | Unverified Item | Why It Matters | Phase 1 Spike Task |
 | :--- | :--- | :--- | :--- |
 | **U1** | **`app.rovo` metadata vs `@forge/cli@16.1.0` schema** | Docs state `app.rovo` (`tag`, `description`, `keywords`) is required for `rovo:mcp` starting Jan 5, 2027, yet `@forge/cli@16.1.0`'s `AppSchema` has `additionalProperties: false` and omits `rovo`. **`app.rovo` stays omitted unless Spike 1.1 `forge lint` explicitly requires it.** | **Spike 1.1**: Test `forge lint` & `forge deploy` with `rovo:mcp` without `app.rovo`; add `app.rovo` only if `forge lint` explicitly requires it. |
-| **U2** | **Rovo `action` payload & response limits + `rovo.open` on dev site** | Need to confirm `rovo.isEnabled()` & `rovo.open()` actually trigger `SpecGate Auditor` in Jira on the dev site, and verify `action` response limits with 16 KiB diff chunks. | **Spike 1.2**: Deploy minimal `rovo:agent` + `action`, invoke via `rovo.open()` on Jira dev site, measure round-trip and response truncation. |
-| **U3** | **`context.issueKey`, `context.accountId` & `asUser()` consent in `rovo:mcp`** | Docs warn third-party MCP `asUser()` calls can fail without a Connected-apps consent entry for that user, and `requestTeamworkGraph` only supports `asUser()`. Must verify `context` fields and `asUser()` vs `asApp()` behavior on Jira Cloud. | **Spike 1.3 & 1.5**: Log sanitized `payload.context` keys in `action` handler from Rovo Agent and external MCP client; test `asUser()` vs `asApp()` read fallback. |
+| **U2** | **Rovo `action` payload & single-shot diff cap + `rovo.open` on dev site** | Confirm `rovo.isEnabled()` & `rovo.open()` trigger `SpecGate Auditor` in Jira on the dev site, and verify a single-shot ~10–16 KiB `get-staged-diff` response works without Rovo truncation. **Guardrail:** Do NOT build multi-call diff chunking (`get-diff-summary` + `get-diff-file`) unless Spike 1.2 proves a single-shot ~10–16 KiB `get-staged-diff` response fails or truncates in Rovo; default to one compact lockfile-stripped response. | **Spike 1.2**: Deploy minimal `rovo:agent` + `get-staged-diff` (~10–16 KiB), invoke via `rovo.open()` on Jira dev site, and verify no truncation. Only fall back to `get-diff-summary` + `get-diff-file` if single-shot fails/truncates. |
+| **U3** | **`context.issueKey`, `context.accountId` & `asUser()` consent in `rovo:mcp`** | Docs warn third-party MCP `asUser()` calls can fail without a Connected-apps consent entry for that user, and `requestTeamworkGraph` only supports `asUser()`. **Guardrail:** Treat `issueKey` as an explicit `required: true` string input on all actions (never rely on `payload.context` for it), and default safely (`stagedBy: context?.accountId ?? 'mcp-client'`, `asApp()` read fallback if needed) when `context.accountId` is undefined during MCP calls. | **Spike 1.3**: Log sanitized `payload.context` keys in `action` handler from Rovo Agent and external MCP client; confirm explicit `issueKey` input and safe undefined `accountId` handling. |
 | **U4** | **Multi-product `app.compatibility`, Confluence v2 body & Developer Console sharing** | `app.compatibility` paid-only restriction applies only to Marketplace listings (not Developer Console sharing), **but** `compatibility` cannot be removed after deploy and requires judges to connect Confluence in addition to Jira. Must verify Confluence REST v2 (`GET /wiki/api/v2/pages/{id}?body-format=storage`) returns non-empty body content with `read:page:confluence` alongside `search:confluence` for CQL, and confirm graceful Jira-only degradation when Confluence is not connected. | **Spike 1.4**: Test `app.compatibility` + `read:page:confluence` + `search:confluence` via `forge lint`, `forge deploy`, `forge install --upgrade`, distribution link, `GET /wiki/api/v2/pages/{id}?body-format=storage` (verify non-empty storage body), and `GET /wiki/rest/api/search` (CQL). |
-| **U5** | **`requestTeamworkGraph` availability & exact curated GraphQL query** | `requestTeamworkGraph` is Preview and raw `cypherQuery` is restricted; must verify on the dev site's GraphiQL (`/gateway/api/graphql/twg`) which curated query resolves Jira-issue -> Confluence-page relationships. | **Spike 1.5**: Probe `api.asUser().requestTeamworkGraph` in a spike resolver and inspect available schema fields on the dev site. |
-| **U6** | **`"type": "module"` + `@forge/kvs` `BEGINS_WITH` in `nodejs24.x` bundler** | Verify `package.json` `"type": "module"` (or `.mjs` in `src/core/`) works simultaneously with `node --test`, `npm run lint`, and `forge deploy`, and confirm `kvs.query().where('key', { condition: 'BEGINS_WITH', ... })` returns all per-item verdict keys accurately. | **Spike 1.1 & 1.6**: Run `node --test`, `npm run lint`, and a KVS prefix query spike on deployed dev environment. |
+| **U5** | **`requestTeamworkGraph` single-attempt availability gate** | `requestTeamworkGraph` is Preview and raw `cypherQuery` is restricted. **Guardrail:** Treat TWG in Spike 1.5 as a **strict single-attempt probe**; if it returns empty or is unavailable on the dev site, lock the fallback (explicit Confluence links + CQL) and move on without debugging TWG further. | **Spike 1.5**: Run a single-attempt `api.asUser().requestTeamworkGraph` probe in dev resolver; if empty/unavailable, lock explicit-links + CQL fallback and move on. |
+| **U6** | **Module format (`package.json`) & direct `kvs.get`/`set` + 180 KiB JSON byte check** | **Guardrails:** (1) Do NOT force `"type": "module"` in `package.json` if it conflicts with `forge create`'s default lint/deploy setup (use `.mjs` in `src/core/` if needed). (2) Drop KVS `BEGINS_WITH` queries in favor of direct per-issue `kvs.get`/`kvs.set` (and `batchGet`) keys unless chunking is proven necessary. (3) Measure the 180 KiB KVS cap using `Buffer.byteLength(JSON.stringify(value), 'utf8')` on the full serialized value. | **Spike 1.1 & 1.6**: Run `node --test`, `npm run lint`, `forge lint`, and verify direct `kvs.set`/`kvs.get` with `Buffer.byteLength(JSON.stringify(value), 'utf8')` <= 184,320 bytes. |
 
 ---
 
@@ -41,6 +41,8 @@
 
 > **Constitution Check:** Zero `permissions.external.fetch`, zero `@forge/llm`, zero external servers.  
 > **Note on `app.rovo`:** `app.rovo` stays omitted unless Spike 1.1 `forge lint` explicitly requires it (`@forge/cli@16.1.0` `manifest-schema.json` currently sets `additionalProperties: false` on `AppSchema` without `rovo`).  
+> **Note on Diff Retrieval (`U2` Guardrail):** Default to a single-shot `get-staged-diff` action returning one compact lockfile-stripped diff capped at ~10–16 KiB. Do NOT implement multi-call diff chunking (`get-diff-summary` + `get-diff-file`) unless Spike 1.2 proves single-shot `get-staged-diff` fails or truncates in Rovo (if single-shot passes, align `specs/spec.md` §3.3.1 & `specs/constitution.md` §3 accordingly before Phase 2).  
+> **Note on Action Inputs (`U3` Guardrail):** All actions declare `issueKey` explicitly as a `required: true` primitive `string` input (never relying on `payload.context.issueKey`), and default safely when `context.accountId` is undefined under MCP.  
 > **Note on `compatibility` & P0 Graceful Degradation:** `app.compatibility` (`jira.required: true`, `confluence.required: false`) paid-only restriction applies only to Marketplace listings, not Developer Console sharing. However, once deployed `compatibility` cannot be removed and requires judges to connect Confluence in addition to Jira. **P0 Requirement:** If `requestConfluence` fails (e.g., judge installed Jira-only without connecting Confluence), the backend and UI panel MUST degrade gracefully to Jira-only extraction + manual editing with a clear non-blocking banner.
 
 ```yaml
@@ -62,9 +64,8 @@ modules:
         You are SpecGate Auditor. Audit the staged code diff against the active Spec Contract for the Jira issue.
         Workflow:
         1. Call get-spec-contract with the issueKey to retrieve enabled contract items and contractVersion.
-        2. Call get-diff-summary with the issueKey to inspect changed files and line counts.
-        3. For each relevant file, call get-diff-file(issueKey, filePath) to inspect the diff hunks.
-        4. Submit verdicts incrementally via submit-audit in batches of 3 to 5 items until remainingItemIds is empty.
+        2. Call get-staged-diff with the issueKey to inspect the compact lockfile-stripped diff (only use get-diff-summary + get-diff-file if Spike 1.2 required multi-call chunking).
+        3. Submit verdicts incrementally via submit-audit in batches of 3 to 5 items until remainingItemIds is empty.
         Verdict rules:
         - Satisfied (requirement/constraint/edge_case): code implements the item; MUST cite filePath and one short added line (12-120 chars, verbatim, no leading + or -).
         - Satisfied (out_of_scope): no staged change touches the excluded area; omit filePath and snippet.
@@ -79,8 +80,7 @@ modules:
         - Re-check remaining Spec Contract items
       actions:
         - get-spec-contract
-        - get-diff-summary
-        - get-diff-file
+        - get-staged-diff
         - submit-audit
 
   rovo:mcp:
@@ -104,32 +104,15 @@ modules:
           type: string
           required: true
 
-    - key: get-diff-summary
-      name: Get Diff Summary
-      function: action-get-diff-summary
+    - key: get-staged-diff
+      name: Get Staged Diff
+      function: action-get-staged-diff
       actionVerb: GET
-      description: Retrieve staged diff metadata, file paths, and line counts without raw diff hunks.
+      description: Retrieve the compact lockfile-stripped staged diff and file summary (single-shot ~10-16 KiB cap).
       inputs:
         issueKey:
           title: Issue Key
           description: Jira issue key (e.g., PROJ-123)
-          type: string
-          required: true
-
-    - key: get-diff-file
-      name: Get Diff File
-      function: action-get-diff-file
-      actionVerb: GET
-      description: Retrieve sanitized unified diff hunks for a single file (capped at 16 KiB).
-      inputs:
-        issueKey:
-          title: Issue Key
-          description: Jira issue key (e.g., PROJ-123)
-          type: string
-          required: true
-        filePath:
-          title: File Path
-          description: Repository-relative file path from get-diff-summary
           type: string
           required: true
 
@@ -179,10 +162,8 @@ modules:
       handler: index.handler
     - key: action-get-contract
       handler: index.getSpecContractAction
-    - key: action-get-diff-summary
-      handler: index.getDiffSummaryAction
-    - key: action-get-diff-file
-      handler: index.getDiffFileAction
+    - key: action-get-staged-diff
+      handler: index.getStagedDiffAction
     - key: action-stage-diff
       handler: index.stageDiffAction
     - key: action-submit-rovo-audit
@@ -248,7 +229,7 @@ specgate-forge/
 │   │       └── demoScenario.test.js
 │   ├── forge/                         # THIN RUNTIME GLUE — Forge APIs, KVS, Resolvers, Actions
 │   │   ├── storage/
-│   │   │   └── kvsStore.js            # @forge/kvs wrapper implementing KVS schema & BEGINS_WITH per-item assembly
+│   │   │   └── kvsStore.js            # @forge/kvs wrapper using direct kvs.get/set/batchGet keys (no BEGINS_WITH queries) & Buffer.byteLength JSON cap check
 │   │   ├── clients/
 │   │   │   ├── jiraClient.js          # api.asUser().requestJira (issue details, remoteLinks, comment write)
 │   │   │   ├── confluenceClient.js    # api.asUser().requestConfluence (explicit page read, P1 CQL search)
@@ -276,11 +257,11 @@ All keys are scoped by Jira `issueKey` (normalized uppercase) to prevent cross-i
 | Key Pattern | Value Shape | Notes |
 | :--- | :--- | :--- |
 | `contract:<issueKey>` | `SpecContract` | Persisted editable contract (`version` starts at `1`, incremented on save). |
-| `diff:<issueKey>` | `StagedDiff` | Sanitized unified diff capped at `184,320` UTF-8 bytes (180 KiB) + `files[]`, `strippedFiles[]`, `truncated`, `source`, `stagedAt`. |
-| `audit-active:<issueKey>:<origin>` | `{ runId, contractVersion, diffStagedAt, startedAt }` | Active run pointer per `(issueKey, origin)` (`'rovo' \| 'ide-self-audit' \| 'sample'`). Updated atomically when starting a fresh run. |
+| `diff:<issueKey>` | `StagedDiff` | Sanitized unified diff whose full serialized KVS value satisfies `Buffer.byteLength(JSON.stringify(value), 'utf8') <= 184320` (180 KiB) + `files[]`, `strippedFiles[]`, `truncated`, `source`, `stagedAt`. |
+| `audit-active:<issueKey>:<origin>` | `{ runId, contractVersion, diffStagedAt, startedAt }` | Active run pointer per `(issueKey, origin)` (`'rovo' \| 'ide-self-audit' \| 'sample'`). Updated directly via `kvs.set` when starting a fresh run. |
 | `audit-latest:<issueKey>` | `{ runId, origin }` | Points to the most recent audit run (across origins) for UI display and Sign-Off binding. |
 | `audit-meta:<issueKey>:<runId>` | `{ auditId, issueKey, origin, contractVersion, diffStagedAt, startedAt, updatedAt, summary }` | Immutable-header metadata for one audit run (`runId`). |
-| `audit:<issueKey>:<runId>:<itemId>` | `PersistedItemSubmission` | Written independently per `itemId` on each batch call so parallel `submit-audit` / `submit-verification` calls never overwrite each other. Assembled on read via `kvs.query().where('key', WhereConditions.beginsWith('audit:' + issueKey + ':' + runId + ':'))`. |
+| `audit:<issueKey>:<runId>:<itemId>` | `PersistedItemSubmission` | Written independently per `itemId` via `kvs.set` on each batch call so parallel `submit-audit` / `submit-verification` calls never overwrite each other. Assembled on read via direct `kvs.get`/`kvs.batchGet` across the known `itemId`s in `contract:<issueKey>` (no KVS `BEGINS_WITH` query scan needed). |
 | `signoff:<issueKey>` | `SignOffRecord` | Latest human sign-off (`decision`, `signedOffBy` from `context.accountId`, `auditId`, `contractVersion`, `diffStagedAt`, `jiraCommentId`). |
 
 ---
@@ -298,11 +279,11 @@ buildOrRefreshContract(issueKey)
   │               └─► If requestConfluence fails (e.g., Jira-only install / Confluence unconnected):
   │                     degrade gracefully to Jira-only + manual edit, set non-blocking UI banner, discoveryMode = 'explicit_only'
   │
-  ├─► [P2] Teamwork Graph Client (api.asUser().requestTeamworkGraph)
+  ├─► [P2] Teamwork Graph Client (api.asUser().requestTeamworkGraph — single-attempt probe)
   │         ├─► Success & non-empty related Confluence pages not in explicit list:
   │         │     fetch page bodies via ?body-format=storage (sourceType: 'confluence_teamwork_graph')
   │         │     discoveryMode = 'teamwork_graph'
-  │         └─► Error, missing scope, or empty result:
+  │         └─► Empty, error, or unavailable (lock fallback without further TWG debugging):
   │               │
   │               ▼
   │         [P1] Confluence CQL Fallback (/wiki/rest/api/search?cql=...)
@@ -336,12 +317,11 @@ Because Rovo Agent execution (`rovo.open()`) and external MCP client calls (`sta
 ## 7. Test Runner Choice (`node --test` + Plain ESM JS & JSDoc)
 
 - **Observed Environment**: Local `node -v` is `v26.13.1`; Forge runtime in `specgate-forge/manifest.yml` is `nodejs24.x`; `specgate-forge/.eslintrc` configures `sourceType: "module"` and `ecmaVersion: 2023` with no TypeScript parser.
-- **Decision**: Use **Plain ESM JavaScript + JSDoc** in `src/core/` and `src/forge/`, tested locally with Node's built-in **`node --test`** runner (`node --test src/core/**/*.test.js`).
+- **Decision**: Use **Plain ESM JavaScript + JSDoc** in `src/core/` and `src/forge/`, tested locally with Node's built-in **`node --test`** runner (`node --test src/core/**/*.test.mjs` or `.test.js`).
 - **Rationale**:
   1. Zero transpilation or extra TypeScript dependencies (`tsconfig.json`, `@typescript-eslint/*`, build step eliminated).
-  2. Works identically in local Node `v26.13.1` (`node --test`), ESLint (`npm run lint`), and Forge `nodejs24.x` webpack bundling (`forge deploy`).
+  2. **Do not force `"type": "module"` in `package.json`** if it conflicts with `forge create`'s default `eslint` or `forge deploy` setup—use `.mjs` for `src/core/` (if `package.json` stays without `"type": "module"`) so `node --test`, `npm run lint`, and `forge deploy` all work cleanly together.
   3. JSDoc `@typedef` / `@param` / `@returns` annotations give strong editor IntelliSense for every data contract (`SpecContract`, `StagedDiff`, `AuditReport`, `VerifiedVerdictItem`, `SignOffRecord`) while keeping `src/core/` 100% dependency-free.
-  4. *(Spike 1.1 verifies adding `"type": "module"` in `specgate-forge/package.json` or using `.mjs` if Forge bundler prefers no `"type": "module"`.)*
 
 ---
 
