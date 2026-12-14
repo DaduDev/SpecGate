@@ -120,11 +120,15 @@ const App = () => {
   }, [loadStatus]);
 
   const savedAudit = status?.savedAudit ?? null;
+  const stagedDiff = status?.stagedDiff ?? null;
   const verdicts = Array.isArray(savedAudit?.verdicts) ? savedAudit.verdicts : [];
+  const diffPreview = typeof stagedDiff?.diff === 'string'
+    ? stagedDiff.diff.split(/\r?\n/).filter(Boolean).slice(0, 2).join(' | ').slice(0, 160)
+    : '';
 
   return (
     <Stack space="space.150">
-      <Heading size="medium">SpecGate (Spike 1.2)</Heading>
+      <Heading size="medium">SpecGate (Spike 1.3)</Heading>
 
       <Inline space="space.100" alignBlock="center">
         <Text>
@@ -179,6 +183,24 @@ const App = () => {
       <Text>
         Rovo not responding? Check Atlassian Rovo availability or click Refresh after the agent calls submit-audit.
       </Text>
+
+      {stagedDiff ? (
+        <SectionMessage appearance="information" title={`Staged Diff (${stagedDiff.source})`}>
+          <Stack space="space.100">
+            <Text>
+              Source: <Code>{stagedDiff.source}</Code> | Staged at: <Code>{stagedDiff.stagedAt}</Code> | Bytes:{' '}
+              <Strong>{stagedDiff.diffBytes ?? 0}</Strong>
+            </Text>
+            {diffPreview ? (
+              <Text>
+                Preview: <Code>{diffPreview}</Code>
+              </Text>
+            ) : null}
+          </Stack>
+        </SectionMessage>
+      ) : (
+        <Text>No staged diff saved in KVS yet for this issue. Stage via MCP and click Refresh.</Text>
+      )}
 
       {savedAudit ? (
         <SectionMessage appearance="success" title={`Saved KVS Audit (${savedAudit.origin})`}>

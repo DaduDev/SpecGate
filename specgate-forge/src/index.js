@@ -1,3 +1,4 @@
+import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 
 export { handler } from './resolvers/index.js';
@@ -142,22 +143,128 @@ function normalizeIssueKey(rawIssueKey) {
   return typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';
 }
 
-function stubActionResponse(actionKey, payload) {
-  return {
-    ok: false,
-    stub: true,
-    action: actionKey,
-    receivedKeys: payload && typeof payload === 'object' ? Object.keys(payload) : [],
-    message: 'Spike 1.2 stub handler: not part of Spike 1.2.',
-  };
+const SECRET_KEY_PATTERN = /(token|secret|auth|password|cookie|credential|bearer|session)/i;
+
+function sanitizeContextForLog(value, depth = 0) {
+  if (value === null || value === undefined) {
+    return value ?? null;
+  }
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (depth >= 3) {
+    return '[MaxDepth]';
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 10).map((item) => sanitizeContextForLog(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = SECRET_KEY_PATTERN.test(key)
+        ? '[REDACTED]'
+        : sanitizeContextForLog(entry, depth + 1);
+    }
+    return out;
+  }
+  return String(value);
 }
 
-export async function getSpecContractAction(payload) {
-  const issueKey = normalizeIssueKey(payload?.issueKey);
-  console.log('[Spike 1.2] get-spec-contract invoked', {
-    issueKey,
-    payloadKeys: payload && typeof payload === 'object' ? Object.keys(payload) : [],
+function logMcpDiagnostics(actionKey, payload, fnContext) {
+  const payloadObj = payload && typeof payload === 'object' ? payload : {};
+  const payloadContext = payloadObj.context && typeof payloadObj.context === 'object'
+    ? payloadObj.context
+    : null;
+  const fnCtxObj = fnContext && typeof fnContext === 'object' ? fnContext : null;
+
+  console.log('[Spike 1.3] MCP/Action diagnostics', {
+    actionKey,
+    payloadKeys: Object.keys(payloadObj),
+    payloadContextKeys: payloadContext ? Object.keys(payloadContext) : [],
+    payloadContext: sanitizeContextForLog(payloadContext),
+    fnContextKeys: fnCtxObj ? Object.keys(fnCtxObj) : [],
+    fnContextSummary: fnCtxObj
+      ? sanitizeContextForLog({
+          installContext: fnCtxObj.installContext ?? null,
+          workspaceId: fnCtxObj.workspaceId ?? null,
+          principal: fnCtxObj.principal ?? null,
+          actorAccountId: fnCtxObj.actorAccountId ?? null,
+          installationContexts: Array.isArray(fnCtxObj.installation?.contexts)
+            ? fnCtxObj.installation.contexts.map(String)
+            : null,
+        })
+      : null,
+    callerIndicators: {
+      hasPayloadContext: Boolean(payloadContext),
+      payloadAccountId: payloadContext?.accountId ?? null,
+      fnPrincipalAccountId: fnCtxObj?.principal?.accountId ?? null,
+      cloudId: payloadContext?.cloudId ?? null,
+      moduleKey: payloadContext?.moduleKey ?? null,
+      contextIssueKey: payloadContext?.jira?.issueKey ?? null,
+      hasJiraContext: Boolean(payloadContext?.jira),
+      hasConfluenceContext: Boolean(payloadContext?.confluence),
+    },
   });
+}
+
+async function runJiraIssueProbe(mode, issueKey) {
+  try {
+    const client = mode === 'asUser' ? api.asUser() : api.asApp();
+    const res = await client.requestJira(
+      route`/rest/api/3/issue/${issueKey}?fields=summary,status`
+    );
+    if (!res.ok) {
+      let bodyPreview = '';
+      try {
+        bodyPreview = (await res.text()).slice(0, 200);
+      } catch {
+        bodyPreview = '';
+      }
+      const failure = {
+        ok: false,
+        mode,
+        issueKey,
+        status: res.status,
+        statusText: res.statusText || '',
+        bodyPreview,
+      };
+      console.log(`[Spike 1.3] get-spec-contract ${mode} Jira probe non-OK`, failure);
+      return failure;
+    }
+
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const success = {
+      ok: true,
+      mode,
+      issueKey,
+      status: res.status,
+      summary: data?.fields?.summary ?? null,
+      statusName: data?.fields?.status?.name ?? null,
+    };
+    console.log(`[Spike 1.3] get-spec-contract ${mode} Jira probe succeeded`, success);
+    return success;
+  } catch (err) {
+    const thrown = {
+      ok: false,
+      mode,
+      issueKey,
+      status: err?.status ?? err?.statusCode ?? null,
+      errorName: err?.name ?? 'Error',
+      message: err?.message ?? String(err),
+    };
+    console.log(`[Spike 1.3] get-spec-contract ${mode} Jira probe threw`, thrown);
+    return thrown;
+  }
+}
+
+export async function getSpecContractAction(payload, fnContext) {
+  const issueKey = normalizeIssueKey(payload?.issueKey);
+  logMcpDiagnostics('get-spec-contract', payload, fnContext);
 
   if (!issueKey) {
     return {
@@ -169,11 +276,29 @@ export async function getSpecContractAction(payload) {
     };
   }
 
+  const asUserProbe = await runJiraIssueProbe('asUser', issueKey);
+  const asAppProbe = asUserProbe.ok
+    ? { skipped: true, reason: 'asUser probe succeeded' }
+    : await runJiraIssueProbe('asApp', issueKey);
+
+  console.log('[Spike 1.3] get-spec-contract Jira probe summary', {
+    issueKey,
+    asUserOk: asUserProbe.ok,
+    asUserStatus: asUserProbe.status ?? null,
+    asAppExecuted: !asUserProbe.ok,
+    asAppOk: asAppProbe.ok ?? null,
+    asAppStatus: asAppProbe.status ?? null,
+  });
+
   return {
     ok: true,
-    spike: '1.2',
+    spike: '1.3',
     issueKey,
     contractVersion: 1,
+    jiraProbe: {
+      asUser: asUserProbe,
+      asApp: asAppProbe,
+    },
     items: [
       {
         id: 'REQ-1',
@@ -307,10 +432,62 @@ export async function submitRovoAuditAction(payload) {
   };
 }
 
-export async function stageDiffAction(payload) {
-  return stubActionResponse('stage-diff', payload);
+export async function stageDiffAction(payload, fnContext) {
+  logMcpDiagnostics('stage-diff', payload, fnContext);
+
+  const issueKey = normalizeIssueKey(payload?.issueKey);
+  const diff = typeof payload?.diffText === 'string'
+    ? payload.diffText
+    : typeof payload?.diff === 'string'
+      ? payload.diff
+      : '';
+
+  if (!issueKey || !diff.trim()) {
+    return {
+      ok: false,
+      error: {
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: 'Both issueKey and non-empty diffText are required.',
+      },
+    };
+  }
+
+  const stagedAt = new Date().toISOString();
+  const stagedRecord = {
+    diff,
+    source: 'mcp_ide',
+    stagedAt,
+    issueKey,
+    stagedBy: payload?.context?.accountId ?? fnContext?.principal?.accountId ?? 'mcp-client',
+    diffBytes: Buffer.byteLength(diff, 'utf8'),
+  };
+
+  await kvs.set(`spike13-diff:${issueKey}`, stagedRecord);
+  console.log('[Spike 1.3] stage-diff persisted to KVS', {
+    issueKey,
+    source: stagedRecord.source,
+    stagedAt: stagedRecord.stagedAt,
+    diffBytes: stagedRecord.diffBytes,
+  });
+
+  return {
+    ok: true,
+    spike: '1.3',
+    issueKey,
+    source: stagedRecord.source,
+    stagedAt: stagedRecord.stagedAt,
+    diffBytes: stagedRecord.diffBytes,
+  };
 }
 
-export async function submitIdeVerificationAction(payload) {
-  return stubActionResponse('submit-verification', payload);
+export async function submitIdeVerificationAction(payload, fnContext) {
+  logMcpDiagnostics('submit-verification', payload, fnContext);
+  return {
+    ok: false,
+    stub: true,
+    spike: '1.3',
+    action: 'submit-verification',
+    receivedKeys: payload && typeof payload === 'object' ? Object.keys(payload) : [],
+    message: 'Spike 1.3 diagnostic stub: payload context logged; full validation is Phase 2/3.',
+  };
 }

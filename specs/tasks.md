@@ -37,8 +37,8 @@
   - **Go/No-Go Gate:** `rovo.isEnabled()` resolves, `rovo.open({ type: 'forge', agentKey, agentName, prompt })` opens `SpecGate Auditor`, and a single-shot ~10–16 KiB `get-staged-diff` response succeeds without Rovo truncation/error.
   - **Fallback Decision:** Do NOT build multi-call diff chunking (`get-diff-summary` + `get-diff-file`) unless this spike proves single-shot ~10–16 KiB fails/truncates in Rovo; if it fails/truncates, switch to `get-diff-summary` + `get-diff-file` and update `specs/` per Constitution §6. If `rovo.open()` is inactive on the dev site, rely on **Load Demo Scenario** + IDE MCP (`submit-verification`).
 
-- [ ] **1.3 [P0/P1] Spike `action` payload `context` fields (`issueKey`, `accountId`) in Rovo Agent vs `rovo:mcp` (`<= 45m`)**
-  - **Files:** `specgate-forge/src/index.js`
+- [ ] **1.3 [P0/P1] Spike `action` payload `context` fields (`issueKey`, `accountId`) in Rovo Agent vs `rovo:mcp` (`<= 45m`)** *(Implemented & deployed v2.3.0; U3 awaiting live external MCP client test)*
+  - **Files:** `specgate-forge/src/index.js`, `specgate-forge/src/resolvers/index.js`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/package.json`
   - **Spec:** Spec §3.3.1, §3.6; UNVERIFIED `U3`
   - **Verification:** Trigger spike `action` from Rovo Agent chat and via `https://mcp.atlassian.com/forge/<appId>` (after toggling tools in **Atlassian Admin > Apps > Connected apps**), inspect `forge logs -e development`.
   - **Go/No-Go Gate:** Confirm whether `payload.context.issueKey` and `payload.context.accountId` are present in both channels.
