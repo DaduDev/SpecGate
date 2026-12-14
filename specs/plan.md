@@ -8,23 +8,21 @@
 
 ## 1. Platform Research & Verified Facts
 
-> **Tooling Note:** The external Forge MCP documentation tools (`forge-development-guide`, `forge-modules-list`, `forge-app-manifest-guide`, `forge-ui-kit-developer-guide`, `search-forge-docs`) were not connected in this CLI session. All facts below were verified directly against:
-> 1. Official Atlassian Developer documentation via web search (`developer.atlassian.com`), and
-> 2. The locally installed Forge CLI & SDK packages in this workspace (`@forge/cli@16.1.0` / `@forge/manifest` `manifest-schema.json`, `@forge/kvs@2.1.4`, `@forge/bridge@7.5.0-next.7`, `@forge/react@12.6.1-next.2`).
+> **Tooling Note:** Verified using the connected `forge-knowledge` MCP server (`forge-development-guide`, `list-forge-modules`, `forge-app-manifest-guide`, `forge-ui-kit-developer-guide`, `search-forge-docs`, `get-api-required-scopes`), cross-checked against the locally installed Forge packages (`@forge/cli@16.1.0` / `@forge/manifest` `manifest-schema.json`, `@forge/kvs@2.1.4`, `@forge/bridge@7.5.0-next.7`, `@forge/react@12.6.1-next.2`, `.eslintrc`, and `node -v` `v26.13.1`).
 
 ### 1.1 Verified Facts Table
 
 | Area | Verified Fact | Source |
 | :--- | :--- | :--- |
-| **`jira:issuePanel` (`render: native`)** | Supports `render: "native"` with `resource`, `resolver.function`, `title`, `icon`, `key`; scaffolded app targets `nodejs24.x` (`arm64`, `256 MB`). | `specgate-forge/manifest.yml`; `@forge/manifest/out/schema/manifest-schema.json` (L11928–L12100) |
-| **`rovo:agent`** | Required fields: `key`, `name` (**1–30 chars**; `"SpecGate Auditor"` = 16 chars), `prompt` (`minLength: 1`). Optional: `description` (1–255 chars), `actions` (array of unique action keys), `conversationStarters` (max 85 chars each). Keep manifest under ~150 KB soft budget (200 KB hard limit) and ~5 actions for LLM tool reliability. | `manifest-schema.json` (L32666–L32749); `developer.atlassian.com` Rovo agent docs |
-| **Forge `action` (note: manifest key is `action`, not `rovo:action`)** | Required fields: `key`, `function`, `description` (1–255 chars), `actionVerb` (`GET \| CREATE \| UPDATE \| DELETE \| TRIGGER`). Optional: `name` (max 255), `inputs` (max 10 properties). Each `ActionInput` requires `title`, `description`, `type` where `CoreActionIOType` is strictly primitive (`boolean \| integer \| number \| string`). Platform transfer cap is 5 MB/call. Atlassian injects `payload.context` (`cloudId`, `issueKey`, `accountId`) when invoked in product context, though `issueKey` may be omitted in global chat so explicit string `issueKey` input is required. | `manifest-schema.json` (L1450–L1760, L36501–L36530); `developer.atlassian.com` Forge actions & Rovo action payload docs |
-| **`rovo:mcp`** | **Status: Preview.** Max 1 `rovo:mcp` module per app. Required fields: `key`, `name` (1–30 chars), `tools` (1–50 unique action keys, max 64 chars each). External MCP exposure is **disabled by default**; site admin must enable tools under **Atlassian Administration > Apps > Sites > [site] > Connected apps > [app] > Tools**. Remote MCP endpoint: `https://mcp.atlassian.com/forge/<appId>`. | `manifest-schema.json` (L32955–L32998); `developer.atlassian.com` (*Build a Rovo MCP app*, *Read Jira issues with a Rovo MCP tool*, `rovo:mcp` Preview docs) |
-| **`@forge/kvs`** | Exposes `get`, `set`, `delete`, `batchGet`, `batchSet`, `batchDelete`, and `query().where('key', { condition: 'BEGINS_WITH', values: [prefix] }).limit(n).getMany()` with cursor pagination (`nextCursor`). Per-value KVS limit is 240 KiB (SpecGate caps diffs at 180 KiB). | `specgate-forge/node_modules/@forge/kvs/out/kvs.d.ts`, `interfaces/query.d.ts`, `interfaces/types.d.ts` |
-| **`rovo.isEnabled` / `rovo.open`** | `@forge/bridge` exports `rovo.isEnabled(): Promise<boolean>` and `rovo.open(payload)`. For same-app Forge agents: `{ type: 'forge', agentKey, agentName, prompt? }`. Supported in all Jira modules; can only open Forge agents defined in the same app. `rovo.isEnabled()` checks tenant-level enablement, not guaranteed Jira-view activation. | `specgate-forge/node_modules/@forge/bridge/out/rovo/rovo.d.ts`, `types.d.ts`; `developer.atlassian.com` Bridge Rovo docs |
-| **`requestTeamworkGraph`** | **Status: Forge Preview.** Exported on `@forge/bridge` (`requestTeamworkGraph(query, variables)`) and `@forge/api` (`api.asUser().requestTeamworkGraph(query, variables)`). **Must execute `asUser()`** (cannot run `asApp()`). Uses granular read-only scopes `read:graph:<object>:<product>` (e.g., `read:graph:page:confluence`, `read:graph:issue:jira`). Missing scopes yield omitted/empty fields rather than hard errors. Raw `cypherQuery` is restricted for new apps; curated/persisted GraphQL queries are required. | `specgate-forge/node_modules/@forge/bridge/out/requestTeamworkGraph/index.d.ts`; `developer.atlassian.com` (*Call the Teamwork Graph API*) |
-| **Confluence REST/CQL from Jira-installed app** | Single-product Jira apps cannot call `requestConfluence` by default. Requires `app.compatibility` with `jira: { required: true }` and `confluence: { required: false }` (single-site Jira + Confluence) plus Confluence scopes (`search:confluence` for `/wiki/rest/api/search` CQL, plus page read scopes such as `read:confluence-content.summary` / `read:page:confluence`). Note: docs mention Marketplace paid-app restrictions for multi-product listings. | `manifest-schema.json` (L55–L112); `developer.atlassian.com` multi-app compatibility & Confluence CQL scope docs |
-| **Local Runtime & Linting** | Local Node is `v26.13.1` (built-in `node --test` supported). Forge app runtime in `manifest.yml` is `nodejs24.x`. `.eslintrc` uses `sourceType: "module"`, `ecmaVersion: 2023`, `react-hooks` plugin, with no TypeScript parser. | `node -v`; `specgate-forge/manifest.yml`; `specgate-forge/.eslintrc` |
+| **`jira:issuePanel` (`render: native`)** | **GA.** Required properties: `key`, `title` (string or `i18n`), `icon`, `resource` + `render: "native"` (omitting `icon` fails lint). Optional: `resolver: { function }` / `{ endpoint }`, `viewportSize`, `allowMultiple`, `displayConditions`. Shown above Jira Activity panel in new issue view for users with edit-issue permission. | `forge-knowledge`: `search-forge-docs` (*Jira issue panel*), `forge-app-manifest-guide`; `manifest-schema.json` (L11928–L12100) |
+| **`rovo:agent`** | **GA.** Required fields: `key`, `name` (**1–30 chars**; `"SpecGate Auditor"` = 16 chars), `prompt` (inline string or `resource:<key>;<path>`). Optional: `description` (max 255), `actions`, `skills`, `conversationStarters` (max 85 chars each), `followUpPrompt`. Can access data in installed apps (`app.compatibility` needed for Confluence). Keep manifest < ~150 KB soft budget (200 KB limit) and ~5 actions for reliability. | `forge-knowledge`: `list-forge-modules`, `search-forge-docs` (*Rovo Agent*, *Build a Rovo Agent app*); `manifest-schema.json` (L32666–L32749) |
+| **Forge `action` (manifest key is `action`, not `rovo:action`)** | **GA.** Required fields: `key`, `name`, `function` (or `endpoint`), `actionVerb` (`GET \| CREATE \| UPDATE \| DELETE \| TRIGGER`), `description` (1–255 chars), `inputs` (max 10 properties). Each input takes `title`, `type` (`string \| integer \| number \| boolean` — strictly primitive), `required` (`boolean`), `description`. 5 MB per-action transfer limit. Automation-triggered agents only invoke `GET` actions. | `forge-knowledge`: `list-forge-modules`, `search-forge-docs` (*Action*, *Rovo modules*); `manifest-schema.json` (L1450–L1760, L36501–L36530) |
+| **`rovo:mcp`** | **Preview.** Max 1 `rovo:mcp` module per app. Required: `key`, `name` (1–30 chars), `tools` (1–50 action keys, max 64 chars each). External MCP exposure is **disabled by default**; site/org admin must enable tools under **Atlassian Administration > Apps > Sites > [site] > Connected apps > [app] > Tools**. Endpoint: `https://mcp.atlassian.com/forge/<appId>`. Docs note `app.rovo` (`tag` <= 8 chars, `description` <= 100 chars, `keywords` combined <= 50 chars) becomes mandatory Jan 5, 2027. Known Preview caveat: third-party MCP `asUser()` calls can fail unless user has an app consent entry in Connected apps (`asApp()` works reliably). | `forge-knowledge`: `list-forge-modules`, `search-forge-docs` (*Rovo MCP (Preview)*, *Build a Rovo MCP app*, *Read Jira issues with a Rovo MCP tool*, *Configuring the manifest*); `manifest-schema.json` (L32955–L32998) |
+| **`@forge/kvs`** | **GA.** **Requires `storage:app` scope in `manifest.yml`.** Exposes `get`, `set`, `delete`, `batchGet`, `batchSet`, `batchDelete`, and `query().where('key', WhereConditions.beginsWith(prefix)).limit(n).getMany()` (`WhereConditions.beginsWith` from `@forge/kvs`; `startsWith` does not exist). 240 KiB per-value limit (SpecGate caps diffs at 180 KiB). | `forge-knowledge`: `forge-app-manifest-guide`, `search-forge-docs` (*Storing unencrypted key-value pairs*, *Querying key-value pairs*, *Migrating from unsupported KVS module*); `@forge/kvs@2.1.4` `.d.ts` |
+| **`rovo.isEnabled` / `rovo.open`** | `@forge/bridge` exports `rovo.isEnabled(): Promise<boolean>` and `rovo.open(payload)`. For same-app Forge agents: `{ type: 'forge', agentName, agentKey, prompt? }`. Supported in all Jira modules; can only open Forge agents in the same app. `isEnabled()` reflects tenant-level enablement. | `forge-knowledge`: `search-forge-docs` (*rovo*); `@forge/bridge@7.5.0-next.7` `rovo.d.ts`, `types.d.ts` |
+| **`requestTeamworkGraph`** | **Preview.** Available on `@forge/bridge` (`requestTeamworkGraph(query, variables)`) and `@forge/api` (`api.asUser().requestTeamworkGraph(query, variables)`). **Must run `asUser()`** (cannot run `asApp()`). Scopes: `read:graph:<object>:<product>` (e.g., `read:graph:page:confluence`, `read:graph:issue:jira`). Raw `cypherQuery` is unavailable to new apps; must use **curated queries** or **persisted Cypher queries** (`customQuery(queryKey, queryParams)` registered via Query Builder / registration API). | `forge-knowledge`: `search-forge-docs` (*requestTeamworkGraph*, *Call the Teamwork Graph API*, *Curated queries*, *Teamwork Graph API reference overview*); `@forge/bridge` `.d.ts` |
+| **Jira & Confluence APIs + Multi-Product Compatibility** | OpenAPI `get-api-required-scopes`: `GET /rest/api/3/issue/{issueIdOrKey}` & `/remotelink` -> `read:jira-work`; `POST /rest/api/3/issue/{issueIdOrKey}/comment` -> `write:jira-work`; `GET /wiki/api/v2/pages/{id}` -> `read:page:confluence`; `GET /wiki/rest/api/search` (CQL) -> `search:confluence`. Calling Confluence APIs from a Jira app requires `app.compatibility` (`jira: { required: true }`, `confluence: { required: false }`, single-site Jira+Confluence only; Marketplace listings with multi-app compatibility cannot be free). | `forge-knowledge`: `get-api-required-scopes`, `search-forge-docs` (*App compatibility*); `manifest-schema.json` (L55–L112) |
+| **Distribution & Runtime** | App distribution links & Marketplace publishing are configured in Atlassian Developer Console (`console/myapps` > **Distribution**); no `forge` CLI command creates distribution links. Local Node `v26.13.1` (`node --test`), Forge runtime `nodejs24.x`, `.eslintrc` `sourceType: "module"` / `ecmaVersion: 2023`. | `forge-knowledge`: `forge-development-guide` (*Production release and distribution*); `node -v`; `manifest.yml`; `.eslintrc` |
 
 ### 1.2 UNVERIFIED Items (Resolved in Phase 1 Platform Spike)
 
@@ -32,7 +30,7 @@
 | :--- | :--- | :--- | :--- |
 | **U1** | **`app.rovo` metadata vs `@forge/cli@16.1.0` schema** | Docs state `app.rovo` (`tag`, `description`, `keywords`) is required for `rovo:mcp` starting Jan 5, 2027, but `@forge/cli@16.1.0`'s `AppSchema` has `additionalProperties: false` and omits `rovo`. | **Spike 1.1**: Test `forge lint` & `forge deploy` with `rovo:mcp` without `app.rovo` (and test whether CLI supports `app.rovo` or rejects it). |
 | **U2** | **Rovo `action` payload & response limits + `rovo.open` on dev site** | Need to confirm `rovo.isEnabled()` & `rovo.open()` actually trigger `SpecGate Auditor` in Jira on the dev site, and verify `action` response limits with 16 KiB diff chunks. | **Spike 1.2**: Deploy minimal `rovo:agent` + `action`, invoke via `rovo.open()` on Jira dev site, measure round-trip and response truncation. |
-| **U3** | **`context.issueKey`, `context.accountId` & caller identity in `rovo:mcp`** | Need to confirm what `context` fields Forge passes inside `action` handlers when called by `SpecGate Auditor` vs external MCP clients (`https://mcp.atlassian.com/forge/<appId>`), and whether `api.asUser()` works inside `rovo:mcp` for Teamwork Graph. | **Spike 1.3 & 1.5**: Log sanitized keys of `payload` / `context` in `action` handler from Rovo Agent and from an external MCP client. |
+| **U3** | **`context.issueKey`, `context.accountId` & `asUser()` consent in `rovo:mcp`** | Docs warn third-party MCP `asUser()` calls can fail without a Connected-apps consent entry for that user, and `requestTeamworkGraph` only supports `asUser()`. Must verify `context` fields and `asUser()` vs `asApp()` behavior on Jira Cloud. | **Spike 1.3 & 1.5**: Log sanitized `payload.context` keys in `action` handler from Rovo Agent and external MCP client; test `asUser()` vs `asApp()` read fallback. |
 | **U4** | **Multi-product `app.compatibility` + Developer Console distribution link & `requestConfluence`** | Docs note Marketplace paid-app restrictions on multi-product listings; must verify whether Developer Console distribution links (for Hackathon judges) and `api.asUser().requestConfluence(...)` work cleanly with `jira.required: true, confluence.required: false` on a Jira-installed site (and whether classic vs granular Confluence scopes are preferred by `forge lint`). | **Spike 1.4**: Test `app.compatibility` + Confluence scopes through `forge lint`, `forge deploy`, `forge install --upgrade`, distribution link generation, and a live `requestConfluence` call. |
 | **U5** | **`requestTeamworkGraph` availability & exact curated GraphQL query** | `requestTeamworkGraph` is Preview and raw `cypherQuery` is restricted; must verify on the dev site's GraphiQL (`/gateway/api/graphql/twg`) which curated query resolves Jira-issue -> Confluence-page relationships. | **Spike 1.5**: Probe `api.asUser().requestTeamworkGraph` in a spike resolver and inspect available schema fields on the dev site. |
 | **U6** | **`"type": "module"` + `@forge/kvs` `BEGINS_WITH` in `nodejs24.x` bundler** | Verify `package.json` `"type": "module"` (or `.mjs` in `src/core/`) works simultaneously with `node --test`, `npm run lint`, and `forge deploy`, and confirm `kvs.query().where('key', { condition: 'BEGINS_WITH', ... })` returns all per-item verdict keys accurately. | **Spike 1.1 & 1.6**: Run `node --test`, `npm run lint`, and a KVS prefix query spike on deployed dev environment. |
@@ -104,6 +102,7 @@ modules:
           title: Issue Key
           description: Jira issue key (e.g., PROJ-123)
           type: string
+          required: true
 
     - key: get-diff-summary
       name: Get Diff Summary
@@ -115,6 +114,7 @@ modules:
           title: Issue Key
           description: Jira issue key (e.g., PROJ-123)
           type: string
+          required: true
 
     - key: get-diff-file
       name: Get Diff File
@@ -126,10 +126,12 @@ modules:
           title: Issue Key
           description: Jira issue key (e.g., PROJ-123)
           type: string
+          required: true
         filePath:
           title: File Path
           description: Repository-relative file path from get-diff-summary
           type: string
+          required: true
 
     - key: stage-diff
       name: Stage Diff
@@ -141,10 +143,12 @@ modules:
           title: Issue Key
           description: Jira issue key (e.g., PROJ-123)
           type: string
+          required: true
         diffText:
           title: Diff Text
           description: Raw unified git diff string
           type: string
+          required: true
 
     - key: submit-audit
       name: Submit Rovo Audit Batch
@@ -156,6 +160,7 @@ modules:
           title: Audit Payload JSON
           description: JSON string with issueKey, optional summary, and 3-5 verdict objects
           type: string
+          required: true
 
     - key: submit-verification
       name: Submit IDE Verification Batch
@@ -167,6 +172,7 @@ modules:
           title: Verification Payload JSON
           description: JSON string with issueKey, optional newRun/runId/summary, and 3-5 verdict objects
           type: string
+          required: true
 
   function:
     - key: panel-resolver
@@ -202,12 +208,13 @@ app:
 
 permissions:
   scopes:
-    # P0: Jira issue reading, remote links, and traceability comment write-back
+    # Required by @forge/kvs
+    - storage:app
+    # P0: Jira issue reading, remote links, and traceability comment write-back (classic scopes per get-api-required-scopes)
     - read:jira-work
     - write:jira-work
-    # P0/P1: Explicit Confluence page fetch + CQL search fallback (exact classic vs granular verified in Spike 1.4)
-    - read:confluence-content.summary
-    - read:confluence-content.all
+    # P0/P1: Explicit Confluence page fetch (GET /wiki/api/v2/pages/{id}) + CQL search fallback (GET /wiki/rest/api/search)
+    - read:page:confluence
     - search:confluence
     # P2: Teamwork Graph related-spec discovery (optional/graceful fallback if denied)
     - read:graph:page:confluence
@@ -273,7 +280,7 @@ All keys are scoped by Jira `issueKey` (normalized uppercase) to prevent cross-i
 | `audit-active:<issueKey>:<origin>` | `{ runId, contractVersion, diffStagedAt, startedAt }` | Active run pointer per `(issueKey, origin)` (`'rovo' \| 'ide-self-audit' \| 'sample'`). Updated atomically when starting a fresh run. |
 | `audit-latest:<issueKey>` | `{ runId, origin }` | Points to the most recent audit run (across origins) for UI display and Sign-Off binding. |
 | `audit-meta:<issueKey>:<runId>` | `{ auditId, issueKey, origin, contractVersion, diffStagedAt, startedAt, updatedAt, summary }` | Immutable-header metadata for one audit run (`runId`). |
-| `audit:<issueKey>:<runId>:<itemId>` | `PersistedItemSubmission` | Written independently per `itemId` on each batch call so parallel `submit-audit` / `submit-verification` calls never overwrite each other. Assembled on read via `kvs.query().where('key', { condition: 'BEGINS_WITH', values: ['audit:' + issueKey + ':' + runId + ':'] })`. |
+| `audit:<issueKey>:<runId>:<itemId>` | `PersistedItemSubmission` | Written independently per `itemId` on each batch call so parallel `submit-audit` / `submit-verification` calls never overwrite each other. Assembled on read via `kvs.query().where('key', WhereConditions.beginsWith('audit:' + issueKey + ':' + runId + ':'))`. |
 | `signoff:<issueKey>` | `SignOffRecord` | Latest human sign-off (`decision`, `signedOffBy` from `context.accountId`, `auditId`, `contractVersion`, `diffStagedAt`, `jiraCommentId`). |
 
 ---
