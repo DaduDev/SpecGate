@@ -27,6 +27,8 @@ const App = () => {
   const [twgProbe, setTwgProbe] = useState(null);
   const [isProbingKvs, setIsProbingKvs] = useState(false);
   const [kvsProbe, setKvsProbe] = useState(null);
+  const [isProbingComment, setIsProbingComment] = useState(false);
+  const [commentProbe, setCommentProbe] = useState(null);
   const [error, setError] = useState(null);
 
   const pollStartSavedAtRef = useRef(null);
@@ -183,6 +185,23 @@ const App = () => {
     }
   }, []);
 
+  const handleRunCommentProbe = useCallback(async () => {
+    setError(null);
+    setIsProbingComment(true);
+    try {
+      const probeResult = await invoke('runCommentMyselfProbe');
+      setCommentProbe(probeResult);
+    } catch (err) {
+      setCommentProbe({
+        ok: false,
+        spike: '1.7',
+        error: err?.message || 'Spike 1.7 Comment/Myself probe invocation failed',
+      });
+    } finally {
+      setIsProbingComment(false);
+    }
+  }, []);
+
   const savedAudit = status?.savedAudit ?? null;
   const stagedDiff = status?.stagedDiff ?? null;
   const verdicts = Array.isArray(savedAudit?.verdicts) ? savedAudit.verdicts : [];
@@ -192,7 +211,7 @@ const App = () => {
 
   return (
     <Stack space="space.150">
-      <Heading size="medium">SpecGate (Spike 1.6)</Heading>
+      <Heading size="medium">SpecGate (Spike 1.7)</Heading>
 
       <Inline space="space.100" alignBlock="center">
         <Text>
@@ -255,6 +274,13 @@ const App = () => {
         >
           {isProbingKvs ? 'Probing KVS...' : 'Run Spike 1.6 KVS Probe'}
         </Button>
+        <Button
+          appearance="default"
+          onClick={handleRunCommentProbe}
+          isDisabled={isProbingComment || !status?.issueKey}
+        >
+          {isProbingComment ? 'Probing Comment/Myself...' : 'Run Spike 1.7 Comment/Myself Probe'}
+        </Button>
         <Button appearance="default" onClick={loadStatus}>
           Refresh
         </Button>
@@ -268,6 +294,32 @@ const App = () => {
       <Text>
         Rovo not responding? Check Atlassian Rovo availability or click Refresh after the agent calls submit-audit.
       </Text>
+
+      {commentProbe && (
+        <SectionMessage
+          appearance={commentProbe.ok ? 'success' : 'warning'}
+          title={
+            commentProbe.ok
+              ? 'Spike 1.7 Comment & /myself Probe Succeeded'
+              : 'Spike 1.7 Comment & /myself Probe Issue'
+          }
+        >
+          <Stack space="space.100">
+            <Text>
+              <Code>/myself</Code>: HTTP <Code>{commentProbe.myself?.status ?? 'n/a'}</Code> | Display Name:{' '}
+              <Strong>{commentProbe.myself?.displayName || 'n/a'}</Strong> | Account ID:{' '}
+              <Code>{commentProbe.myself?.accountId || 'n/a'}</Code>
+            </Text>
+            <Text>
+              ADF Comment: HTTP <Code>{commentProbe.comment?.status ?? 'n/a'}</Code> | Comment ID:{' '}
+              <Strong>{commentProbe.comment?.commentId || 'n/a'}</Strong>
+            </Text>
+            {commentProbe.myself?.error ? <Text>Myself error: {commentProbe.myself.error}</Text> : null}
+            {commentProbe.comment?.error ? <Text>Comment error: {commentProbe.comment.error}</Text> : null}
+            {commentProbe.error ? <Text>Error: {commentProbe.error}</Text> : null}
+          </Stack>
+        </SectionMessage>
+      )}
 
       {kvsProbe && (
         <SectionMessage

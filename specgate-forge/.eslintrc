@@ -1,4 +1,7 @@
 {
+  "ignorePatterns": [
+    "**/__fixtures__/**"
+  ],
   "parserOptions": {
     "sourceType": "module",
     "ecmaVersion": 2023,

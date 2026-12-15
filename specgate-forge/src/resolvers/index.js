@@ -586,6 +586,104 @@ resolver.define('runKvsProbe', async (req) => {
   return summary;
 });
 
+resolver.define('runCommentMyselfProbe', async (req) => {
+  const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
+  const issueKey = typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';
+  const contextAccountId = req?.context?.accountId ?? null;
+
+  if (!issueKey) {
+    return {
+      ok: false,
+      spike: '1.7',
+      error: 'Missing Jira issueKey in resolver context',
+    };
+  }
+
+  const myselfRes = await fetchProductJson(
+    'jira-myself',
+    () => api.asUser().requestJira(route`/rest/api/3/myself`, {
+      headers: {
+        Accept: 'application/json',
+      },
+    })
+  );
+
+  const accountId = myselfRes.ok ? (myselfRes.data?.accountId ?? contextAccountId ?? null) : contextAccountId;
+  const displayName = myselfRes.ok ? (myselfRes.data?.displayName ?? null) : null;
+
+  console.log('[Spike 1.7] /rest/api/3/myself result', {
+    issueKey,
+    status: myselfRes.status ?? null,
+    ok: myselfRes.ok,
+    accountId,
+    displayName,
+    errorCode: myselfRes.errorCode ?? null,
+  });
+
+  const testedAt = new Date().toISOString();
+  const adfPayload = {
+    body: {
+      version: 1,
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            {
+              type: 'text',
+              text: `[SpecGate Spike 1.7 Probe] ADF comment write-back & /myself check for ${displayName || accountId || 'unknown'} at ${testedAt}.`,
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  const commentRes = await fetchProductJson(
+    `jira-comment(${issueKey})`,
+    () => api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(adfPayload),
+    })
+  );
+
+  const commentId = commentRes.ok && commentRes.data?.id ? String(commentRes.data.id) : null;
+
+  console.log('[Spike 1.7] POST /rest/api/3/issue/{key}/comment result', {
+    issueKey,
+    status: commentRes.status ?? null,
+    ok: commentRes.ok,
+    commentId,
+    errorCode: commentRes.errorCode ?? null,
+  });
+
+  const ok = Boolean(myselfRes.ok && commentRes.ok && commentId);
+
+  return {
+    ok,
+    spike: '1.7',
+    issueKey,
+    testedAt,
+    myself: {
+      ok: myselfRes.ok,
+      status: myselfRes.status ?? null,
+      accountId,
+      displayName,
+      error: myselfRes.ok ? null : (myselfRes.message ?? 'Failed to fetch /rest/api/3/myself'),
+    },
+    comment: {
+      ok: commentRes.ok,
+      status: commentRes.status ?? null,
+      commentId,
+      error: commentRes.ok ? null : (commentRes.message ?? 'Failed to post ADF comment'),
+    },
+  };
+});
+
 resolver.define('clearSpikeAudit', async (req) => {
   const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
   const issueKey = typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';

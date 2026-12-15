@@ -76,6 +76,12 @@
   - **Spec:** Spec §3.1.1 (`AC1`–`AC3`)
   - **Verification:** Save genuine REST responses from `one-atlas-toub.atlassian.net` into `specgate-forge/src/core/__fixtures__/`, extract/normalize `.json` and `.xhtml` fixtures preserving authentic Atlassian payloads, and verify every required heading/structure in §3.1.1 is present before starting Phase 2.
 
+- [ ] **1.11 [P0] Early Production Deploy, Scope Freeze & Fresh-Site Distribution Link Check (`<= 45m`)** *(Reconciled from pre-freeze "1.7" label — distinct from Spike `1.7` ADF comment/`/myself` probe; gated on Spike `1.7` passing in `development`. Final full-feature production release & QA remain in Tasks `5.1`–`5.2`.)*
+  - **Files:** `specgate-forge/manifest.yml` (scope freeze check), `specs/plan.md` (record production deployment & scope freeze)
+  - **Spec:** Constitution §1; Plan §1.1, §2
+  - **Verification:** Confirm Spike `1.7` passed in `development`, run `npm run lint` and `forge lint`, run `forge deploy -e production --non-interactive` (with `--approve MAJOR_VERSION_RULE` if prompted), enable **Sharing** in Developer Console, and verify install + panel render on a fresh Jira Cloud site.
+  - **Go/No-Go Gate:** Scopes frozen in `production` with `Runs on Atlassian` eligibility and working distribution link before full Phase 2–4 buildout.
+
 ---
 
 ## Phase 2: Pure Core (`src/core/` + `node --test`) — Dec 15–16
