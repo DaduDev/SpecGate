@@ -44,14 +44,14 @@
   - **Go/No-Go Gate:** Confirm whether `payload.context.issueKey` and `payload.context.accountId` are present in both channels.
   - **Fallback Decision:** Always declare `issueKey` as an explicit primitive `string` input on actions (never depend solely on `context.issueKey`), and handle missing `accountId` in MCP gracefully by falling back to CQL/explicit links.
 
-- [ ] **1.4 [P0/P1] Spike `app.compatibility` (`jira` + `confluence`), Confluence REST v2 (`?body-format=storage`) + CQL, and Developer Console distribution link (`<= 45m`)** *(Implemented & deployed v3.0.0 to Jira only; awaiting live Jira-only degradation + Confluence tests on `one-atlas-toub.atlassian.net`)*
+- [x] **1.4 [P0/P1] Spike `app.compatibility` (`jira` + `confluence`), Confluence REST v2 (`?body-format=storage`) + CQL, and Developer Console distribution link (`<= 45m`)** *(Verified live on `one-atlas-toub.atlassian.net/browse/KAN-1`; U4 resolved — before Confluence install returned HTTP 403 caught cleanly as `confluenceAvailable: false`, `jiraOnlyFallback: true`; after Confluence install, CQL `type=page` returned HTTP 200 with 3 hits, `remotelink` extracted page ID `753961`, and REST v2 `body-format=storage` returned HTTP 200 with `3984` chars)*
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
   - **Spec:** Spec §3.1 (`AC2`), §3.5; UNVERIFIED `U4`
   - **Verification:** `Set-Location specgate-forge; forge lint; forge deploy -e development --non-interactive; forge install --upgrade --site <dev-site> --product jira -e development --non-interactive` (and connect Confluence); test `GET /wiki/api/v2/pages/{id}?body-format=storage` (`read:page:confluence`) verifying non-empty storage body, test `GET /wiki/rest/api/search?cql=...` (`search:confluence`), test Jira-only failure path, and verify Developer Console distribution link (noting paid-only applies to Marketplace only, while `compatibility` cannot be removed post-deploy and requires judges to connect Confluence).
   - **Go/No-Go Gate:** `GET /wiki/api/v2/pages/{id}?body-format=storage` returns non-empty storage body with `read:page:confluence`, `search:confluence` CQL succeeds, distribution link works, and `requestConfluence` failure degrades cleanly to Jira-only mode.
   - **Fallback Decision:** Because `compatibility` cannot be removed after deploy, confirm compatibility posture before `production` deploy; if Confluence cannot be connected or fails at runtime on a judge's Jira-only site, the P0 graceful Jira-only degradation + non-blocking banner keeps full contract editing, diff staging, audit, and sign-off working.
 
-- [ ] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` single-attempt availability probe (`<= 30m`)**
+- [ ] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` single-attempt availability probe (`<= 30m`)** *(Implemented; awaiting live `Run Spike 1.5 TWG Probe` click-test on `KAN-1`)*
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
   - **Spec:** Spec §3.1 (`AC1`, `AC2`), §3.6 (`AC24`); UNVERIFIED `U5`
   - **Verification:** Run one `api.asUser().requestTeamworkGraph(...)` probe in dev resolver and inspect `forge logs -e development`.

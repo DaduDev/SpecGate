@@ -23,6 +23,8 @@ const App = () => {
   const [pollTimedOut, setPollTimedOut] = useState(false);
   const [isProbingConfluence, setIsProbingConfluence] = useState(false);
   const [confluenceProbe, setConfluenceProbe] = useState(null);
+  const [isProbingTwg, setIsProbingTwg] = useState(false);
+  const [twgProbe, setTwgProbe] = useState(null);
   const [error, setError] = useState(null);
 
   const pollStartSavedAtRef = useRef(null);
@@ -140,6 +142,28 @@ const App = () => {
     }
   }, []);
 
+  const handleRunTwgProbe = useCallback(async () => {
+    setError(null);
+    setIsProbingTwg(true);
+    try {
+      const probeResult = await invoke('runTwgProbe');
+      setTwgProbe(probeResult);
+    } catch (err) {
+      setTwgProbe({
+        ok: true,
+        spike: '1.5',
+        twgAvailable: false,
+        fallbackLocked: true,
+        echoOk: false,
+        curatedQueryName: 'jiraWorkItemHierarchy',
+        nodeCount: 0,
+        errors: [{ message: err?.message || 'TWG probe invocation failed' }],
+      });
+    } finally {
+      setIsProbingTwg(false);
+    }
+  }, []);
+
   const savedAudit = status?.savedAudit ?? null;
   const stagedDiff = status?.stagedDiff ?? null;
   const verdicts = Array.isArray(savedAudit?.verdicts) ? savedAudit.verdicts : [];
@@ -149,7 +173,7 @@ const App = () => {
 
   return (
     <Stack space="space.150">
-      <Heading size="medium">SpecGate (Spike 1.4)</Heading>
+      <Heading size="medium">SpecGate (Spike 1.5)</Heading>
 
       <Inline space="space.100" alignBlock="center">
         <Text>
@@ -198,6 +222,13 @@ const App = () => {
         >
           {isProbingConfluence ? 'Probing Confluence...' : 'Run Spike 1.4 Probe'}
         </Button>
+        <Button
+          appearance="default"
+          onClick={handleRunTwgProbe}
+          isDisabled={isProbingTwg || !status?.issueKey}
+        >
+          {isProbingTwg ? 'Probing TWG...' : 'Run Spike 1.5 TWG Probe'}
+        </Button>
         <Button appearance="default" onClick={loadStatus}>
           Refresh
         </Button>
@@ -211,6 +242,41 @@ const App = () => {
       <Text>
         Rovo not responding? Check Atlassian Rovo availability or click Refresh after the agent calls submit-audit.
       </Text>
+
+      {twgProbe && (
+        <SectionMessage
+          appearance={twgProbe.twgAvailable ? 'success' : 'warning'}
+          title={
+            twgProbe.twgAvailable
+              ? 'Spike 1.5 TWG Probe Succeeded'
+              : 'Spike 1.5 TWG Unavailable (Fallback Locked)'
+          }
+        >
+          <Stack space="space.100">
+            <Text>
+              Echo OK: <Code>{String(Boolean(twgProbe.echoOk))}</Code> (HTTP{' '}
+              <Code>{twgProbe.echoStatus ?? 'n/a'}</Code>) | Curated:{' '}
+              <Code>{twgProbe.curatedQueryName}</Code> (HTTP{' '}
+              <Code>{twgProbe.curatedStatus ?? 'n/a'}</Code>)
+            </Text>
+            <Text>
+              ARI: <Code>{twgProbe.workItemAri || 'n/a'}</Code> | Nodes:{' '}
+              <Strong>{twgProbe.nodeCount ?? 0}</Strong>
+            </Text>
+            {Array.isArray(twgProbe.errors) && twgProbe.errors.length > 0 && (
+              <Text>
+                Errors:{' '}
+                <Code>
+                  {twgProbe.errors
+                    .map((e) => e?.message || JSON.stringify(e))
+                    .join('; ')
+                    .slice(0, 200)}
+                </Code>
+              </Text>
+            )}
+          </Stack>
+        </SectionMessage>
+      )}
 
       {confluenceProbe && (
         confluenceProbe.jiraOnlyFallback ? (

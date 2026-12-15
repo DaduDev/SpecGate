@@ -230,6 +230,196 @@ resolver.define('runConfluenceProbe', async (req) => {
   return result;
 });
 
+const TWG_ECHO_QUERY = `
+  query {
+    echo(myString: "SpecGate TWG Probe")
+  }
+`;
+
+const TWG_CURATED_QUERY_NAME = 'jiraWorkItemHierarchy';
+const TWG_JIRA_HIERARCHY_QUERY = `
+  query SpecGate_JiraHierarchy($workItemAri: ID!) {
+    jiraWorkItemHierarchy(
+      id: $workItemAri
+      kinds: [PARENT, CHILD, BLOCKS, BLOCKED_BY, LINKED]
+      first: 10
+    ) {
+      edges {
+        node {
+          __typename
+          ... on JiraWorkItem {
+            id
+            title
+          }
+        }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+`;
+
+function extractCloudId(reqContext) {
+  if (typeof reqContext?.cloudId === 'string' && reqContext.cloudId.trim()) {
+    return reqContext.cloudId.trim();
+  }
+  const installContext = typeof reqContext?.installContext === 'string' ? reqContext.installContext : '';
+  const match = installContext.match(/\/([0-9a-f-]{8,})$/i);
+  return match ? match[1] : null;
+}
+
+async function runTwgQuery(label, query, variables) {
+  try {
+    const res = await api.asUser().requestTeamworkGraph(query, variables);
+    const rawText = await res.text();
+    let parsed = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = null;
+    }
+    const errors = Array.isArray(parsed?.errors) ? parsed.errors : [];
+    const ok = res.ok && errors.length === 0 && parsed?.data != null;
+    if (!ok) {
+      console.log(`[Spike 1.5] ${label} non-OK or GraphQL errors`, {
+        status: res.status,
+        statusText: res.statusText || '',
+        errors,
+        bodyPreview: parsed ? null : rawText.slice(0, 300),
+      });
+    }
+    return {
+      ok,
+      status: res.status,
+      data: parsed?.data ?? null,
+      errors,
+      message: !res.ok && !errors.length
+        ? (rawText.slice(0, 200) || `HTTP ${res.status}`)
+        : null,
+    };
+  } catch (err) {
+    const errorEntry = {
+      message: err?.message ?? String(err),
+      code: err?.code ?? err?.name ?? 'TWG_REQUEST_ERROR',
+      status: err?.status ?? err?.statusCode ?? null,
+    };
+    console.log(`[Spike 1.5] ${label} threw`, errorEntry);
+    return {
+      ok: false,
+      status: errorEntry.status,
+      data: null,
+      errors: [errorEntry],
+      message: errorEntry.message,
+    };
+  }
+}
+
+resolver.define('runTwgProbe', async (req) => {
+  const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
+  const issueKey = typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';
+  if (!issueKey) {
+    return {
+      ok: false,
+      spike: '1.5',
+      twgAvailable: false,
+      fallbackLocked: true,
+      curatedQueryName: TWG_CURATED_QUERY_NAME,
+      echoOk: false,
+      nodeCount: 0,
+      errors: [{ message: 'Missing Jira issueKey in resolver context' }],
+    };
+  }
+
+  const echoRes = await runTwgQuery('twg-echo', TWG_ECHO_QUERY);
+  const echoOk = Boolean(echoRes.ok && echoRes.data?.echo === 'SpecGate TWG Probe');
+
+  const issueRes = await fetchProductJson(
+    `jira-issue-id(${issueKey})`,
+    () => api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary`)
+  );
+  const issueId = issueRes.ok && issueRes.data?.id ? String(issueRes.data.id) : null;
+  const cloudId = extractCloudId(req?.context);
+  const workItemAri = issueId
+    ? (cloudId ? `ari:cloud:jira:${cloudId}:issue/${issueId}` : `ari:cloud:jira::issue/${issueId}`)
+    : null;
+
+  let curatedRes = {
+    ok: false,
+    status: null,
+    data: null,
+    errors: [{ message: 'Skipped curated query: Jira issue id unavailable' }],
+  };
+  if (workItemAri) {
+    curatedRes = await runTwgQuery(
+      TWG_CURATED_QUERY_NAME,
+      TWG_JIRA_HIERARCHY_QUERY,
+      { workItemAri }
+    );
+  }
+
+  const edges = Array.isArray(curatedRes.data?.[TWG_CURATED_QUERY_NAME]?.edges)
+    ? curatedRes.data[TWG_CURATED_QUERY_NAME].edges
+    : [];
+  const nodes = edges
+    .map((edge) => edge?.node)
+    .filter(Boolean)
+    .map((node) => ({
+      type: node.__typename ?? 'Unknown',
+      id: node.id ?? null,
+      title: node.title ?? null,
+    }));
+
+  const combinedErrors = [
+    ...echoRes.errors.map((e) => ({ step: 'echo', ...e })),
+    ...(issueRes.ok ? [] : [{ step: 'jiraIssueId', status: issueRes.status, message: issueRes.message }]),
+    ...curatedRes.errors.map((e) => ({ step: TWG_CURATED_QUERY_NAME, ...e })),
+  ];
+
+  const twgAvailable = echoOk && curatedRes.ok;
+  const fallbackLocked = !twgAvailable || nodes.length === 0;
+
+  const result = {
+    ok: true,
+    spike: '1.5',
+    issueKey,
+    issueId,
+    cloudId,
+    workItemAri,
+    testedAt: new Date().toISOString(),
+    echoOk,
+    echoStatus: echoRes.status,
+    curatedQueryName: TWG_CURATED_QUERY_NAME,
+    curatedStatus: curatedRes.status,
+    curatedOk: curatedRes.ok,
+    nodeCount: nodes.length,
+    nodes,
+    twgAvailable,
+    fallbackLocked,
+    errors: combinedErrors,
+  };
+
+  console.log('[Spike 1.5] TWG probe summary', {
+    issueKey,
+    issueId,
+    cloudId,
+    workItemAri,
+    status: curatedRes.status ?? echoRes.status,
+    echoStatus: echoRes.status,
+    echoOk,
+    curatedQueryName: TWG_CURATED_QUERY_NAME,
+    curatedStatus: curatedRes.status,
+    curatedOk: curatedRes.ok,
+    nodeCount: nodes.length,
+    twgAvailable,
+    fallbackLocked,
+    errors: combinedErrors,
+  });
+
+  return result;
+});
+
 resolver.define('clearSpikeAudit', async (req) => {
   const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
   const issueKey = typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';

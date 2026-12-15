@@ -151,3 +151,5 @@ permissions:
     - read:jira-user
     - read:page:confluence
     - search:confluence
+    - read:graph:issue:jira
+    - read:graph:page:confluence
