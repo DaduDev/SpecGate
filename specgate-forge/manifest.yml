@@ -136,6 +136,11 @@ app:
       - audit
       - verification
       - diff
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
   id: ari:cloud:ecosystem::app/843d231a-f5d4-4ee7-b358-326bf7db3d07
 
 permissions:
@@ -144,3 +149,5 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:jira-user
+    - read:page:confluence
+    - search:confluence

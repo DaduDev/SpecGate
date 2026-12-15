@@ -21,6 +21,8 @@ const App = () => {
   const [isLaunching, setIsLaunching] = useState(false);
   const [isPolling, setIsPolling] = useState(false);
   const [pollTimedOut, setPollTimedOut] = useState(false);
+  const [isProbingConfluence, setIsProbingConfluence] = useState(false);
+  const [confluenceProbe, setConfluenceProbe] = useState(null);
   const [error, setError] = useState(null);
 
   const pollStartSavedAtRef = useRef(null);
@@ -119,6 +121,25 @@ const App = () => {
     }
   }, [loadStatus]);
 
+  const handleRunConfluenceProbe = useCallback(async () => {
+    setError(null);
+    setIsProbingConfluence(true);
+    try {
+      const probeResult = await invoke('runConfluenceProbe');
+      setConfluenceProbe(probeResult);
+    } catch (err) {
+      setConfluenceProbe({
+        ok: true,
+        spike: '1.4',
+        confluenceAvailable: false,
+        jiraOnlyFallback: true,
+        reason: err?.message || 'Confluence probe invocation failed',
+      });
+    } finally {
+      setIsProbingConfluence(false);
+    }
+  }, []);
+
   const savedAudit = status?.savedAudit ?? null;
   const stagedDiff = status?.stagedDiff ?? null;
   const verdicts = Array.isArray(savedAudit?.verdicts) ? savedAudit.verdicts : [];
@@ -128,7 +149,7 @@ const App = () => {
 
   return (
     <Stack space="space.150">
-      <Heading size="medium">SpecGate (Spike 1.3)</Heading>
+      <Heading size="medium">SpecGate (Spike 1.4)</Heading>
 
       <Inline space="space.100" alignBlock="center">
         <Text>
@@ -170,6 +191,13 @@ const App = () => {
         >
           {isLaunching ? 'Opening Rovo...' : 'Audit with SpecGate Auditor'}
         </Button>
+        <Button
+          appearance="default"
+          onClick={handleRunConfluenceProbe}
+          isDisabled={isProbingConfluence || !status?.issueKey}
+        >
+          {isProbingConfluence ? 'Probing Confluence...' : 'Run Spike 1.4 Probe'}
+        </Button>
         <Button appearance="default" onClick={loadStatus}>
           Refresh
         </Button>
@@ -183,6 +211,48 @@ const App = () => {
       <Text>
         Rovo not responding? Check Atlassian Rovo availability or click Refresh after the agent calls submit-audit.
       </Text>
+
+      {confluenceProbe && (
+        confluenceProbe.jiraOnlyFallback ? (
+          <SectionMessage appearance="warning" title="Confluence unavailable (Jira-only fallback active)">
+            <Stack space="space.100">
+              <Text>
+                Fallback: <Code>jiraOnlyFallback: true</Code> | Confluence available:{' '}
+                <Code>false</Code>
+              </Text>
+              <Text>Reason: {confluenceProbe.reason || 'Confluence not connected or unauthorized'}</Text>
+              <Text>
+                Remote links: <Strong>{confluenceProbe.remoteLinkCount ?? 0}</Strong> | Extracted page IDs:{' '}
+                <Code>{(confluenceProbe.extractedPageIds || []).join(', ') || 'none'}</Code>
+              </Text>
+            </Stack>
+          </SectionMessage>
+        ) : (
+          <SectionMessage appearance="success" title="Spike 1.4 Confluence Probe Succeeded">
+            <Stack space="space.100">
+              <Text>
+                Remote links: <Strong>{confluenceProbe.remoteLinkCount ?? 0}</Strong> | Extracted page IDs:{' '}
+                <Code>{(confluenceProbe.extractedPageIds || []).join(', ') || 'none'}</Code>
+              </Text>
+              <Text>
+                CQL (<Code>type=page</Code>): HTTP <Code>{confluenceProbe.cqlProbe?.status ?? 'n/a'}</Code> | Hits:{' '}
+                <Strong>{confluenceProbe.cqlProbe?.cqlHitCount ?? 0}</Strong>
+              </Text>
+              {confluenceProbe.pageProbe ? (
+                <Text>
+                  Page v2 (<Code>{confluenceProbe.pageProbe.pageId}</Code>, source:{' '}
+                  <Code>{confluenceProbe.pageProbe.source}</Code>): HTTP{' '}
+                  <Code>{confluenceProbe.pageProbe.status ?? 'n/a'}</Code> | Storage length:{' '}
+                  <Strong>{confluenceProbe.pageProbe.storageFormatLength ?? 0}</Strong> chars
+                  {confluenceProbe.pageProbe.title ? ` (${confluenceProbe.pageProbe.title})` : ''}
+                </Text>
+              ) : (
+                <Text>No Confluence page ID found in remote links or CQL results to fetch v2 body.</Text>
+              )}
+            </Stack>
+          </SectionMessage>
+        )
+      )}
 
       {stagedDiff ? (
         <SectionMessage appearance="information" title={`Staged Diff (${stagedDiff.source})`}>

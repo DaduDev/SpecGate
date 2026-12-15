@@ -37,14 +37,14 @@
   - **Go/No-Go Gate:** `rovo.isEnabled()` resolves, `rovo.open({ type: 'forge', agentKey, agentName, prompt })` opens `SpecGate Auditor`, and a single-shot ~10–16 KiB `get-staged-diff` response succeeds without Rovo truncation/error.
   - **Fallback Decision:** Do NOT build multi-call diff chunking (`get-diff-summary` + `get-diff-file`) unless this spike proves single-shot ~10–16 KiB fails/truncates in Rovo; if it fails/truncates, switch to `get-diff-summary` + `get-diff-file` and update `specs/` per Constitution §6. If `rovo.open()` is inactive on the dev site, rely on **Load Demo Scenario** + IDE MCP (`submit-verification`).
 
-- [ ] **1.3 [P0/P1] Spike `action` payload `context` fields (`issueKey`, `accountId`) in Rovo Agent vs `rovo:mcp` (`<= 45m`)** *(Implemented & deployed v2.3.0; U3 awaiting live external MCP client test)*
+- [x] **1.3 [P0/P1] Spike `action` payload `context` fields (`issueKey`, `accountId`) in Rovo Agent vs `rovo:mcp` (`<= 45m`)** *(Verified live via external MCP on `KAN-1`; U3 resolved — `fnContext.principal.accountId` carries identity, `payload.context.accountId` is `null` with `hasJiraContext: false`, `asUser().requestJira` returned HTTP 200 after OAuth 2.1 consent, `stage-diff` persisted to `@forge/kvs` with `source: 'mcp_ide'`)*
   - **Files:** `specgate-forge/src/index.js`, `specgate-forge/src/resolvers/index.js`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/package.json`
   - **Spec:** Spec §3.3.1, §3.6; UNVERIFIED `U3`
   - **Verification:** Trigger spike `action` from Rovo Agent chat and via `https://mcp.atlassian.com/forge/<appId>` (after toggling tools in **Atlassian Admin > Apps > Connected apps**), inspect `forge logs -e development`.
   - **Go/No-Go Gate:** Confirm whether `payload.context.issueKey` and `payload.context.accountId` are present in both channels.
   - **Fallback Decision:** Always declare `issueKey` as an explicit primitive `string` input on actions (never depend solely on `context.issueKey`), and handle missing `accountId` in MCP gracefully by falling back to CQL/explicit links.
 
-- [ ] **1.4 [P0/P1] Spike `app.compatibility` (`jira` + `confluence`), Confluence REST v2 (`?body-format=storage`) + CQL, and Developer Console distribution link (`<= 45m`)**
+- [ ] **1.4 [P0/P1] Spike `app.compatibility` (`jira` + `confluence`), Confluence REST v2 (`?body-format=storage`) + CQL, and Developer Console distribution link (`<= 45m`)** *(Implemented & deployed v3.0.0 to Jira only; awaiting live Jira-only degradation + Confluence tests on `one-atlas-toub.atlassian.net`)*
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
   - **Spec:** Spec §3.1 (`AC2`), §3.5; UNVERIFIED `U4`
   - **Verification:** `Set-Location specgate-forge; forge lint; forge deploy -e development --non-interactive; forge install --upgrade --site <dev-site> --product jira -e development --non-interactive` (and connect Confluence); test `GET /wiki/api/v2/pages/{id}?body-format=storage` (`read:page:confluence`) verifying non-empty storage body, test `GET /wiki/rest/api/search?cql=...` (`search:confluence`), test Jira-only failure path, and verify Developer Console distribution link (noting paid-only applies to Marketplace only, while `compatibility` cannot be removed post-deploy and requires judges to connect Confluence).
