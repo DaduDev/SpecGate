@@ -65,7 +65,7 @@
   - **Go/No-Go Gate:** Direct `kvs.get`/`kvs.set`/`kvs.batchGet` and 180 KiB JSON write succeed under the 240 KiB KVS limit without `BEGINS_WITH` queries.
   - **Fallback Decision:** If 180 KiB JSON approaches 240 KiB, lower the `StagedDiff` JSON cap to 160 KiB in `specs/constitution.md` and `specs/spec.md` before Phase 2.
 
-- [ ] **1.7 [P0] Spike Jira REST v3 comment ADF write-back (`write:jira-work`) & `/rest/api/3/myself` (`read:jira-user`) on `KAN-1` (`<= 30m`)**
+- [x] **1.7 [P0] Spike Jira REST v3 comment ADF write-back (`write:jira-work`) & `/rest/api/3/myself` (`read:jira-user`) on `KAN-1` (`<= 30m`)** *(Verified live on `KAN-1` (`v4.3.0`); `/rest/api/3/myself` returned HTTP `200` with `displayName: "Shaik Dadapeer"` (`accountId: 712020:494db325-5992-4da1-a40d-6b921f7255e4`), and `POST /rest/api/3/issue/KAN-1/comment` with ADF `version: 1, type: "doc"` returned HTTP `201` with `commentId: "10000"`)*
   - **Files:** `specgate-forge/src/resolvers/index.js`, `specgate-forge/src/frontend/index.jsx`
   - **Spec:** Spec §3.5 (`AC21`); Plan §1.1, §2
   - **Verification:** Call `GET /rest/api/3/myself` (`read:jira-user`) and `POST /rest/api/3/issue/KAN-1/comment` (`write:jira-work`) with an ADF `body` (`version: 1, type: 'doc'`) via `api.asUser().requestJira`; verify `201 Created`, `jiraCommentId`, and `displayName` in `forge logs -e development`.
@@ -76,7 +76,7 @@
   - **Spec:** Spec §3.1.1 (`AC1`–`AC3`)
   - **Verification:** Save genuine REST responses from `one-atlas-toub.atlassian.net` into `specgate-forge/src/core/__fixtures__/`, extract/normalize `.json` and `.xhtml` fixtures preserving authentic Atlassian payloads, and verify every required heading/structure in §3.1.1 is present before starting Phase 2.
 
-- [ ] **1.11 [P0] Early Production Deploy, Scope Freeze & Fresh-Site Distribution Link Check (`<= 45m`)** *(Reconciled from pre-freeze "1.7" label — distinct from Spike `1.7` ADF comment/`/myself` probe; gated on Spike `1.7` passing in `development`. Final full-feature production release & QA remain in Tasks `5.1`–`5.2`.)*
+- [x] **1.11 [P0] Early Production Deploy, Scope Freeze & Fresh-Site Distribution Link Check (`<= 45m`)** *(SCOPES FROZEN — deployed `v2.0.0` to `production`, `Runs on Atlassian` eligible. Fresh-site test via **Sharing** link on `shaik407.atlassian.net` (`KAN-1`, second Atlassian account) verified: Jira-only install & panel render, `rovo.isEnabled() === false` guard, TWG HTTP `200`, `HTTP 404` Confluence-not-provisioned graceful fallback (`jiraOnlyFallback: true`), and `Atlassian Admin -> Apps -> Sites -> <site> -> Connected apps -> SpecGate -> TOOLS -> Expose tools to MCP-compatible apps (Disabled by default) -> Enable tools`. Confirmed selecting Confluence during install on a Jira-only site without Confluence provisioned fails Atlassian's installer, so README must instruct Jira-only sites to select Jira only. Final full-feature production release & QA remain in Tasks `5.1`–`5.2`.)*
   - **Files:** `specgate-forge/manifest.yml` (scope freeze check), `specs/plan.md` (record production deployment & scope freeze)
   - **Spec:** Constitution §1; Plan §1.1, §2
   - **Verification:** Confirm Spike `1.7` passed in `development`, run `npm run lint` and `forge lint`, run `forge deploy -e production --non-interactive` (with `--approve MAJOR_VERSION_RULE` if prompted), enable **Sharing** in Developer Console, and verify install + panel render on a fresh Jira Cloud site.
@@ -135,7 +135,7 @@
   - **Spec:** Spec §3.1, §3.5 (`AC21`)
   - **Verification:** `Set-Location specgate-forge; npm run lint`
 
-- [ ] **3.3 [P0/P1] Implement `src/forge/clients/confluenceClient.js` (P0 explicit `GET /wiki/api/v2/pages/{id}?body-format=storage` + P1 CQL fallback + graceful error return for Jira-only installs) (`<= 45m`)**
+- [ ] **3.3 [P0/P1] Implement `src/forge/clients/confluenceClient.js` (P0 explicit `GET /wiki/api/v2/pages/{id}?body-format=storage` + P1 CQL fallback + graceful error return for Jira-only installs handling HTTP `401`/`403`/`404`) (`<= 45m`)**
   - **Files:** `specgate-forge/src/forge/clients/confluenceClient.js`
   - **Spec:** Spec §3.1 (`AC1`, `AC2`), §4
   - **Verification:** `Set-Location specgate-forge; npm run lint`
