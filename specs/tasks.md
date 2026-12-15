@@ -58,12 +58,23 @@
   - **Go/No-Go Gate:** Confirm on a single attempt whether TWG returns Jira-to-Confluence edges on the dev site.
   - **Fallback Decision:** Strict single-attempt gate: if empty or unavailable on the dev site, lock the explicit-links + CQL fallback and move on immediately without debugging TWG further.
 
-- [ ] **1.6 [P0] Spike direct `@forge/kvs` `get`/`set`/`batchGet` & 180 KiB serialized JSON cap (`<= 30m`)** *(Implemented; awaiting live `Run Spike 1.6 KVS Probe` click-test on `KAN-1`)*
+- [x] **1.6 [P0] Spike direct `@forge/kvs` `get`/`set`/`batchGet` & 180 KiB serialized JSON cap (`<= 30m`)** *(Verified live on `KAN-1`; U6 resolved — key `spike16:margin:KAN-1` wrote & read back `182,752` UTF-8 bytes (`141,172` chars) with `readBackMatches: true`, `prefixQueryMatched: true`, `cleanedUp: true`; pre-write oversize guard blocked `212,729` B (`KVS_PAYLOAD_TOO_LARGE`))*
   - **Files:** `specgate-forge/src/resolvers/index.js`
   - **Spec:** Constitution §2, §3; UNVERIFIED `U6`
   - **Verification:** Write `audit-meta` + 3 `audit:<issue>:<run>:<itemId>` keys via `kvs.set`, read via `kvs.batchGet`, and write a `StagedDiff` payload where `Buffer.byteLength(JSON.stringify(value), 'utf8') <= 184320`; verify in `forge logs -e development`.
   - **Go/No-Go Gate:** Direct `kvs.get`/`kvs.set`/`kvs.batchGet` and 180 KiB JSON write succeed under the 240 KiB KVS limit without `BEGINS_WITH` queries.
   - **Fallback Decision:** If 180 KiB JSON approaches 240 KiB, lower the `StagedDiff` JSON cap to 160 KiB in `specs/constitution.md` and `specs/spec.md` before Phase 2.
+
+- [ ] **1.7 [P0] Spike Jira REST v3 comment ADF write-back (`write:jira-work`) & `/rest/api/3/myself` (`read:jira-user`) on `KAN-1` (`<= 30m`)**
+  - **Files:** `specgate-forge/src/resolvers/index.js`, `specgate-forge/src/frontend/index.jsx`
+  - **Spec:** Spec §3.5 (`AC21`); Plan §1.1, §2
+  - **Verification:** Call `GET /rest/api/3/myself` (`read:jira-user`) and `POST /rest/api/3/issue/KAN-1/comment` (`write:jira-work`) with an ADF `body` (`version: 1, type: 'doc'`) via `api.asUser().requestJira`; verify `201 Created`, `jiraCommentId`, and `displayName` in `forge logs -e development`.
+  - **Go/No-Go Gate:** Confirm exact Jira REST v3 ADF comment payload accepted by Jira Cloud and `signedOffByDisplayName` resolution before writing `traceabilityFormatter.mjs` in Phase 2 Task 2.5.
+
+- [ ] **1.8 [P0] Capture real Jira ADF, remotelink, and Confluence Storage XHTML fixtures from `one-atlas-toub.atlassian.net` (`<= 30m`)**
+  - **Files:** `specgate-forge/src/core/__fixtures__/` (Jira issue ADF JSON, Jira remotelink JSON, Confluence PRD & ADR storage XHTML)
+  - **Spec:** Spec §3.1.1 (`AC1`–`AC3`)
+  - **Verification:** Save genuine REST responses from `one-atlas-toub.atlassian.net` into `specgate-forge/src/core/__fixtures__/`, extract/normalize `.json` and `.xhtml` fixtures preserving authentic Atlassian payloads, and verify every required heading/structure in §3.1.1 is present before starting Phase 2.
 
 ---
 
@@ -83,6 +94,16 @@
   - **Files:** `specgate-forge/src/core/evidenceValidator.mjs`, `specgate-forge/src/core/__tests__/evidenceValidator.test.mjs`
   - **Spec:** Constitution §4, §5; Spec §2.3, §3.4 (`AC14`–`AC20`)
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/evidenceValidator.test.mjs`
+
+- [ ] **1.9 [P0] Spike Rovo `SpecGate Auditor` truncated `get-staged-diff` (`omittedFiles`) & multi-batch `submit-audit` with `evidenceValidator` (`<= 30m`)** *(Scheduled right after Task 2.3 / diff truncator)*
+  - **Files:** `specgate-forge/src/index.js`, `specgate-forge/src/core/diffParser.mjs`, `specgate-forge/src/core/payloadParser.mjs`, `specgate-forge/src/core/evidenceValidator.mjs`
+  - **Spec:** Constitution §2–§4; Spec §3.2 (`AC8`), §3.3 (`AC12`, `AC13`), §3.4 (`AC14`–`AC20`)
+  - **Verification:** Feed a >16 KiB diff through `diffParser` so `get-staged-diff` returns `truncated: true` and `omittedFiles`; run `SpecGate Auditor` on `KAN-1` and inspect `forge logs -e development` to verify omitted-file items are marked `Unverified Evidence` (never `Drifted`), batches stay 3–5 items, and `evidenceValidator` computes `lineRange` cleanly.
+
+- [ ] **1.10 [P0/P1] Spike 180 KiB diff truncator + lockfile/binary strip & `rovo:mcp` `submit-verification` + per-item `kvs.batchGet` round-trip (`<= 30m`)** *(Scheduled right after Task 2.3 / diff truncator)*
+  - **Files:** `specgate-forge/src/index.js`, `specgate-forge/src/resolvers/index.js`, `specgate-forge/src/core/diffParser.mjs`, `specgate-forge/src/core/evidenceValidator.mjs`
+  - **Spec:** Constitution §2–§4; Spec §3.2 (`AC6`, `AC7`), §3.6 (`AC25`–`AC27`)
+  - **Verification:** Stage a >180 KiB diff containing lockfiles/binaries via `stage-diff` (`diffParser` 180 KiB cap), call `submit-verification` via MCP with fenced JSON, and confirm `kvs.batchGet` assembles per-item `audit:<issueKey>:<runId>:<itemId>` verdicts with `origin: 'ide-self-audit'` and `storedBytes <= 184,320`.
 
 - [ ] **2.4 [P0] Implement `src/core/contractParser.mjs` & `contractParser.test.mjs` (headings, ADR `Consequences`, 15-item cap) (`<= 45m`)**
   - **Files:** `specgate-forge/src/core/contractParser.mjs`, `specgate-forge/src/core/__tests__/contractParser.test.mjs`
