@@ -1,0 +1,34 @@
+{
+  "authorId": "712020:494db325-5992-4da1-a40d-6b921f7255e4",
+  "parentType": "page",
+  "parentId": "2818279",
+  "ownerId": "712020:494db325-5992-4da1-a40d-6b921f7255e4",
+  "lastOwnerId": null,
+  "createdAt": "2026-12-15T17:38:27.458Z",
+  "version": {
+    "number": 1,
+    "message": "",
+    "minorEdit": false,
+    "authorId": "712020:494db325-5992-4da1-a40d-6b921f7255e4",
+    "createdAt": "2026-12-15T17:39:44.044Z",
+    "ncsStepVersion": "36"
+  },
+  "position": 1210,
+  "spaceId": "2818051",
+  "body": {
+    "storage": {
+      "representation": "storage",
+      "value": "<h2 local-id=\"aea36fed144d\">Requirements</h2><ac:structured-macro ac:name=\"code\" ac:schema-version=\"1\" ac:local-id=\"e89fc211-bd91-4978-a40e-6dbbfa73adbf\" ac:macro-id=\"46aeea35-d011-4d5d-9cdb-78d35cf49435\"><ac:parameter ac:name=\"breakoutMode\">wide</ac:parameter><ac:parameter ac:name=\"breakoutWidth\">760</ac:parameter><ac:parameter ac:name=\"wrap\">true</ac:parameter><ac:plain-text-body><![CDATA[- Issue signed JWT access tokens with a 900-second TTL (`ACCESS_TOKEN_TTL_SECONDS = 900`) and unique `jti` claim.\n- Validate `sub` and `exp` claims on every protected request before granting route access.\n- Support `POST /api/v1/tokens/refresh` to exchange a valid refresh token for a rotated access token.\n- Record token issuance and revocation events with `actorId`, `issuedAt`, and `tokenId` metadata.\n- Return `401 Unauthorized` with error code `TOKEN_EXPIRED` when `exp <= nowSeconds`.]]></ac:plain-text-body></ac:structured-macro><p local-id=\"57e5502b0f53\" /><h2 local-id=\"5ba0aa7d5037\">Constraints</h2><ac:structured-macro ac:name=\"code\" ac:schema-version=\"1\" ac:local-id=\"7605e7e5-d7fd-45a7-b126-ae5f62a2f064\" ac:macro-id=\"ad6457b8-5af3-48e0-b7ca-bcba74910d4f\"><ac:parameter ac:name=\"breakoutMode\">wide</ac:parameter><ac:parameter ac:name=\"breakoutWidth\">760</ac:parameter><ac:parameter ac:name=\"wrap\">true</ac:parameter><ac:plain-text-body><![CDATA[- Use Node built-in `node:crypto` primitives only; do not introduce third-party JWT signing dependencies.\n- Never log raw bearer tokens, refresh secrets, or private signing keys in application logs.\n- Keep token validation latency under 5 ms p99 without synchronous network calls.]]></ac:plain-text-body></ac:structured-macro><p local-id=\"cc6e818d5358\" /><h2 local-id=\"0512ed008389\">Edge Cases</h2><ac:structured-macro ac:name=\"code\" ac:schema-version=\"1\" ac:local-id=\"6c371909-b6a0-4571-9eba-aefb739dfa3e\" ac:macro-id=\"21e10e06-cc02-4fe2-be20-5a654e7418f2\"><ac:parameter ac:name=\"breakoutMode\">wide</ac:parameter><ac:parameter ac:name=\"breakoutWidth\">760</ac:parameter><ac:parameter ac:name=\"wrap\">true</ac:parameter><ac:plain-text-body><![CDATA[- Reject whitespace-only `subject` values during token minting with an explicit validation error.\n- Treat missing or non-numeric `exp` claims as invalid tokens rather than defaulting to permanent validity.]]></ac:plain-text-body></ac:structured-macro><p local-id=\"1b64d44a6966\" /><h2 local-id=\"a6b99b6d7834\">Out of Scope</h2><ac:structured-macro ac:name=\"code\" ac:schema-version=\"1\" ac:local-id=\"d24bf13c-9507-4bbc-aa46-c9a3159dbcd5\" ac:macro-id=\"48a8a35c-6528-4cdd-b2fe-7068da267bf3\"><ac:parameter ac:name=\"breakoutMode\">wide</ac:parameter><ac:parameter ac:name=\"breakoutWidth\">760</ac:parameter><ac:parameter ac:name=\"wrap\">true</ac:parameter><ac:plain-text-body><![CDATA[- OAuth 2.1 external identity provider federation and SAML SSO login flows.\n- Billing webhook signature verification and subscription quota enforcement.]]></ac:plain-text-body></ac:structured-macro><p local-id=\"75605b23d704\" />"
+    }
+  },
+  "status": "current",
+  "title": "PRD: Short-Lived JWT Access Token & Refresh Flow",
+  "id": "3047428",
+  "_links": {
+    "editui": "/spaces/~712020494db32559924da1a40d6b921f7255e4/pages/edit-v2/3047428",
+    "webui": "/spaces/~712020494db32559924da1a40d6b921f7255e4/pages/3047428/PRD+Short-Lived+JWT+Access+Token+Refresh+Flow",
+    "edituiv2": "/spaces/~712020494db32559924da1a40d6b921f7255e4/pages/edit-v2/3047428",
+    "tinyui": "/x/BIAu",
+    "base": "https://one-atlas-toub.atlassian.net/wiki"
+  }
+}

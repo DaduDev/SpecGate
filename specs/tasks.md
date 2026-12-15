@@ -71,8 +71,8 @@
   - **Verification:** Call `GET /rest/api/3/myself` (`read:jira-user`) and `POST /rest/api/3/issue/KAN-1/comment` (`write:jira-work`) with an ADF `body` (`version: 1, type: 'doc'`) via `api.asUser().requestJira`; verify `201 Created`, `jiraCommentId`, and `displayName` in `forge logs -e development`.
   - **Go/No-Go Gate:** Confirm exact Jira REST v3 ADF comment payload accepted by Jira Cloud and `signedOffByDisplayName` resolution before writing `traceabilityFormatter.mjs` in Phase 2 Task 2.5.
 
-- [ ] **1.8 [P0] Capture real Jira ADF, remotelink, and Confluence Storage XHTML fixtures from `one-atlas-toub.atlassian.net` (`<= 30m`)**
-  - **Files:** `specgate-forge/src/core/__fixtures__/` (Jira issue ADF JSON, Jira remotelink JSON, Confluence PRD & ADR storage XHTML)
+- [x] **1.8 [P0] Capture real Jira ADF, remotelink, and Confluence Storage XHTML fixtures from `one-atlas-toub.atlassian.net` (`<= 30m`)** *(Captured from `KAN-4`, PRD `3047428`, ADR `2883615` under `specgate-forge/src/core/__fixtures__/`; verified §3.1.1 headings: Jira `Acceptance Criteria` + `Out of Scope` + `[Edge Case]` + `code` marks, PRD `Requirements`/`Constraints`/`Edge Cases`/`Out of Scope`, ADR `Context`/`Decision`/`Consequences`; revealed real Confluence paste wraps markdown bullets in `<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[...]]></ac:plain-text-body></ac:structured-macro>`)*
+  - **Files:** `specgate-forge/src/core/__fixtures__/jira-issue.json`, `specgate-forge/src/core/__fixtures__/jira-remotelinks.json`, `specgate-forge/src/core/__fixtures__/confluence-prd.json`, `specgate-forge/src/core/__fixtures__/confluence-prd.storage.xhtml`, `specgate-forge/src/core/__fixtures__/confluence-adr.json`, `specgate-forge/src/core/__fixtures__/confluence-adr.storage.xhtml`
   - **Spec:** Spec §3.1.1 (`AC1`–`AC3`)
   - **Verification:** Save genuine REST responses from `one-atlas-toub.atlassian.net` into `specgate-forge/src/core/__fixtures__/`, extract/normalize `.json` and `.xhtml` fixtures preserving authentic Atlassian payloads, and verify every required heading/structure in §3.1.1 is present before starting Phase 2.
 

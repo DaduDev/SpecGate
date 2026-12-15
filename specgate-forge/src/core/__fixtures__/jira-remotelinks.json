@@ -1,0 +1,38 @@
+[
+  {
+    "id": 10002,
+    "self": "https://one-atlas-toub.atlassian.net/rest/api/3/issue/KAN-4/remotelink/10002",
+    "globalId": "appId=347508d9-ef1f-31af-ab37-d23cba836764&pageId=2883615",
+    "application": {
+      "type": "com.atlassian.confluence",
+      "name": "System Confluence"
+    },
+    "relationship": "Wiki Page",
+    "object": {
+      "url": "https://one-atlas-toub.atlassian.net/wiki/pages/viewpage.action?pageId=2883615",
+      "title": "ADR-001: Deterministic Token Signing & Clock Skew Policy",
+      "icon": {},
+      "status": {
+        "icon": {}
+      }
+    }
+  },
+  {
+    "id": 10001,
+    "self": "https://one-atlas-toub.atlassian.net/rest/api/3/issue/KAN-4/remotelink/10001",
+    "globalId": "appId=347508d9-ef1f-31af-ab37-d23cba836764&pageId=3047428",
+    "application": {
+      "type": "com.atlassian.confluence",
+      "name": "System Confluence"
+    },
+    "relationship": "Wiki Page",
+    "object": {
+      "url": "https://one-atlas-toub.atlassian.net/wiki/pages/viewpage.action?pageId=3047428",
+      "title": "PRD: Short-Lived JWT Access Token & Refresh Flow",
+      "icon": {},
+      "status": {
+        "icon": {}
+      }
+    }
+  }
+]

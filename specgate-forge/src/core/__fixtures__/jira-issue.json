@@ -1,0 +1,442 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "10003",
+  "self": "https://one-atlas-toub.atlassian.net/rest/api/3/issue/10003",
+  "key": "KAN-4",
+  "fields": {
+    "statuscategorychangedate": "2026-12-15T12:33:47.775-0500",
+    "issuetype": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/issuetype/10006",
+      "id": "10006",
+      "description": "A problem or error.",
+      "iconUrl": "https://one-atlas-toub.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10303?size=medium",
+      "name": "Bug",
+      "subtask": false,
+      "avatarId": 10303,
+      "entityId": "e0414881-1381-4c69-92bc-7206e37951fa",
+      "hierarchyLevel": 0
+    },
+    "components": [],
+    "timespent": null,
+    "timeoriginalestimate": null,
+    "project": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/project/10000",
+      "id": "10000",
+      "key": "KAN",
+      "name": "My Kanban Space",
+      "projectTypeKey": "software",
+      "simplified": true,
+      "avatarUrls": {
+        "48x48": "https://one-atlas-toub.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10407",
+        "24x24": "https://one-atlas-toub.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10407?size=small",
+        "16x16": "https://one-atlas-toub.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10407?size=xsmall",
+        "32x32": "https://one-atlas-toub.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10407?size=medium"
+      }
+    },
+    "description": {
+      "type": "doc",
+      "version": 1,
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2,
+            "localId": "db263b45f272"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Acceptance Criteria"
+            }
+          ]
+        },
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "attrs": {
+                "localId": "d2b50ff54ba2"
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Mint access tokens using "
+                    },
+                    {
+                      "type": "text",
+                      "text": "ACCESS_TOKEN_TTL_SECONDS = 900",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": " and "
+                    },
+                    {
+                      "type": "text",
+                      "text": "iss: \"specgate-auth\"",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": "."
+                    }
+                  ],
+                  "attrs": {
+                    "localId": "152d92d5d0a2"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "attrs": {
+                "localId": "430909dcfecb"
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Return "
+                    },
+                    {
+                      "type": "text",
+                      "text": "{ valid: false, reason: \"expired_token\" }",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": " when "
+                    },
+                    {
+                      "type": "text",
+                      "text": "token.exp <= nowSeconds",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": "."
+                    }
+                  ],
+                  "attrs": {
+                    "localId": "7c744aaa46fe"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "attrs": {
+                "localId": "ffe3dee064c8"
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "[Edge Case] Reject tokens missing a non-empty string "
+                    },
+                    {
+                      "type": "text",
+                      "text": "sub",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": " claim with "
+                    },
+                    {
+                      "type": "text",
+                      "text": "reason: \"missing_subject\"",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": "."
+                    }
+                  ],
+                  "attrs": {
+                    "localId": "e34a66844679"
+                  }
+                },
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Checklist (type "
+                    },
+                    {
+                      "type": "text",
+                      "text": "[] ",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": " in Jira editor if paste keeps brackets as text):"
+                    },
+                    {
+                      "type": "hardBreak"
+                    },
+                    {
+                      "type": "text",
+                      "text": " [] Confirm "
+                    },
+                    {
+                      "type": "text",
+                      "text": "validateAccessToken",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": " returns "
+                    },
+                    {
+                      "type": "text",
+                      "text": "{ valid: true, subject, expiresAt }",
+                      "marks": [
+                        {
+                          "type": "code"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": " for active tokens."
+                    }
+                  ],
+                  "attrs": {
+                    "localId": "10fd000cb122"
+                  }
+                }
+              ]
+            }
+          ],
+          "attrs": {
+            "localId": "79fec08268e1"
+          }
+        },
+        {
+          "type": "paragraph",
+          "attrs": {
+            "localId": "511d86f5f79b"
+          }
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2,
+            "localId": "69f012a5d917"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Out of Scope"
+            }
+          ]
+        },
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "attrs": {
+                "localId": "5f29b2118a22"
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Do not modify billing webhook handlers or Stripe invoice sync logic."
+                    }
+                  ],
+                  "attrs": {
+                    "localId": "cf4c4dc013a1"
+                  }
+                }
+              ]
+            }
+          ],
+          "attrs": {
+            "localId": "50518c45b97f"
+          }
+        }
+      ]
+    },
+    "fixVersions": [],
+    "aggregatetimespent": null,
+    "statusCategory": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/statuscategory/2",
+      "id": 2,
+      "key": "new",
+      "colorName": "blue-gray",
+      "name": "To Do"
+    },
+    "resolution": null,
+    "timetracking": {},
+    "customfield_10015": null,
+    "security": null,
+    "attachment": [],
+    "aggregatetimeestimate": null,
+    "resolutiondate": null,
+    "workratio": -1,
+    "summary": "Implement short-lived access token issuance and validation",
+    "issuerestriction": {
+      "issuerestrictions": {},
+      "shouldDisplay": true
+    },
+    "watches": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/issue/KAN-4/watchers",
+      "watchCount": 1,
+      "isWatching": true
+    },
+    "lastViewed": "2026-12-15T12:33:57.527-0500",
+    "creator": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/user?accountId=712020%3A494db325-5992-4da1-a40d-6b921f7255e4",
+      "accountId": "712020:494db325-5992-4da1-a40d-6b921f7255e4",
+      "emailAddress": "shaikdadapeer4488@gmail.com",
+      "avatarUrls": {
+        "48x48": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png",
+        "24x24": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png",
+        "16x16": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png",
+        "32x32": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png"
+      },
+      "displayName": "Shaik Dadapeer",
+      "active": true,
+      "timeZone": "America/New_York",
+      "accountType": "atlassian"
+    },
+    "subtasks": [],
+    "created": "2026-12-15T12:33:46.908-0500",
+    "customfield_10021": null,
+    "reporter": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/user?accountId=712020%3A494db325-5992-4da1-a40d-6b921f7255e4",
+      "accountId": "712020:494db325-5992-4da1-a40d-6b921f7255e4",
+      "emailAddress": "shaikdadapeer4488@gmail.com",
+      "avatarUrls": {
+        "48x48": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png",
+        "24x24": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png",
+        "16x16": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png",
+        "32x32": "https://secure.gravatar.com/avatar/43a24d99fffc4230b818afa6157b2b09?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSD-4.png"
+      },
+      "displayName": "Shaik Dadapeer",
+      "active": true,
+      "timeZone": "America/New_York",
+      "accountType": "atlassian"
+    },
+    "aggregateprogress": {
+      "progress": 0,
+      "total": 0
+    },
+    "customfield_10000": "{}",
+    "priority": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/priority/3",
+      "iconUrl": "https://one-atlas-toub.atlassian.net/images/icons/priorities/medium_new.svg",
+      "name": "Medium",
+      "id": "3"
+    },
+    "customfield_10001": null,
+    "labels": [],
+    "customfield_10026": [
+      {
+        "sessionId": "f15f12b7-cc5a-46a6-b7db-3524de644972",
+        "state": "INPUT_REQUIRED",
+        "stateCategory": "NEEDS_INPUT",
+        "authorAccountId": "712020:494db325-5992-4da1-a40d-6b921f7255e4",
+        "agentAccountId": "712020:bd7fba5c-21e0-426a-8b00-cbaf307191d8",
+        "isRovo": false,
+        "invocationType": "ISSUE_WORKFLOW_ASSIGNMENT",
+        "startTime": "2026-12-15T17:33:47.601Z",
+        "lastStateChangeAt": "2026-12-15T17:34:02.666Z",
+        "convoAiAgentId": "280fc392-6d47-4254-912d-19f5be3a1c3f",
+        "agentAri": "ari:cloud:rovo::agent/activation/8003fbdd-66b6-4305-919a-aa2714945e33/280fc392-6d47-4254-912d-19f5be3a1c3f"
+      }
+    ],
+    "customfield_10017": null,
+    "environment": null,
+    "customfield_10019": "0|i0000e:",
+    "timeestimate": null,
+    "aggregatetimeoriginalestimate": null,
+    "versions": [],
+    "duedate": null,
+    "progress": {
+      "progress": 0,
+      "total": 0
+    },
+    "issuelinks": [],
+    "votes": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/issue/KAN-4/votes",
+      "votes": 0,
+      "hasVoted": false
+    },
+    "comment": {
+      "comments": [],
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/issue/10003/comment",
+      "maxResults": 0,
+      "total": 0,
+      "startAt": 0
+    },
+    "assignee": null,
+    "worklog": {
+      "startAt": 0,
+      "maxResults": 20,
+      "total": 0,
+      "worklogs": []
+    },
+    "updated": "2026-12-15T12:47:23.323-0500",
+    "status": {
+      "self": "https://one-atlas-toub.atlassian.net/rest/api/3/status/10000",
+      "description": "",
+      "iconUrl": "https://one-atlas-toub.atlassian.net/images/icons/statuses/generic.png",
+      "name": "To Do",
+      "id": "10000",
+      "statusCategory": {
+        "self": "https://one-atlas-toub.atlassian.net/rest/api/3/statuscategory/2",
+        "id": 2,
+        "key": "new",
+        "colorName": "blue-gray",
+        "name": "To Do"
+      }
+    }
+  }
+}
