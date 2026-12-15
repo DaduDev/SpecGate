@@ -51,14 +51,14 @@
   - **Go/No-Go Gate:** `GET /wiki/api/v2/pages/{id}?body-format=storage` returns non-empty storage body with `read:page:confluence`, `search:confluence` CQL succeeds, distribution link works, and `requestConfluence` failure degrades cleanly to Jira-only mode.
   - **Fallback Decision:** Because `compatibility` cannot be removed after deploy, confirm compatibility posture before `production` deploy; if Confluence cannot be connected or fails at runtime on a judge's Jira-only site, the P0 graceful Jira-only degradation + non-blocking banner keeps full contract editing, diff staging, audit, and sign-off working.
 
-- [ ] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` single-attempt availability probe (`<= 30m`)** *(Implemented; awaiting live `Run Spike 1.5 TWG Probe` click-test on `KAN-1`)*
+- [x] **1.5 [P2] Spike `api.asUser().requestTeamworkGraph` single-attempt availability probe (`<= 30m`)** *(Verified live on `KAN-1` (`v4.1.0`); U5 resolved — `specgate_twgEcho` returned `Echo OK: true` and `specgate_jiraHierarchy` returned HTTP 200 with 0 GraphQL errors; confirmed `[company]_[operation]` naming and `JiraWorkItem` fields `id`/`key`/`summary`/`webUrl`; keep TWG as P2 non-blocking enricher)*
   - **Files:** `specgate-forge/manifest.yml`, `specgate-forge/src/resolvers/index.js`
   - **Spec:** Spec §3.1 (`AC1`, `AC2`), §3.6 (`AC24`); UNVERIFIED `U5`
   - **Verification:** Run one `api.asUser().requestTeamworkGraph(...)` probe in dev resolver and inspect `forge logs -e development`.
   - **Go/No-Go Gate:** Confirm on a single attempt whether TWG returns Jira-to-Confluence edges on the dev site.
   - **Fallback Decision:** Strict single-attempt gate: if empty or unavailable on the dev site, lock the explicit-links + CQL fallback and move on immediately without debugging TWG further.
 
-- [ ] **1.6 [P0] Spike direct `@forge/kvs` `get`/`set`/`batchGet` & 180 KiB serialized JSON cap (`<= 30m`)**
+- [ ] **1.6 [P0] Spike direct `@forge/kvs` `get`/`set`/`batchGet` & 180 KiB serialized JSON cap (`<= 30m`)** *(Implemented; awaiting live `Run Spike 1.6 KVS Probe` click-test on `KAN-1`)*
   - **Files:** `specgate-forge/src/resolvers/index.js`
   - **Spec:** Constitution §2, §3; UNVERIFIED `U6`
   - **Verification:** Write `audit-meta` + 3 `audit:<issue>:<run>:<itemId>` keys via `kvs.set`, read via `kvs.batchGet`, and write a `StagedDiff` payload where `Buffer.byteLength(JSON.stringify(value), 'utf8') <= 184320`; verify in `forge logs -e development`.

@@ -25,6 +25,8 @@ const App = () => {
   const [confluenceProbe, setConfluenceProbe] = useState(null);
   const [isProbingTwg, setIsProbingTwg] = useState(false);
   const [twgProbe, setTwgProbe] = useState(null);
+  const [isProbingKvs, setIsProbingKvs] = useState(false);
+  const [kvsProbe, setKvsProbe] = useState(null);
   const [error, setError] = useState(null);
 
   const pollStartSavedAtRef = useRef(null);
@@ -164,6 +166,23 @@ const App = () => {
     }
   }, []);
 
+  const handleRunKvsProbe = useCallback(async () => {
+    setError(null);
+    setIsProbingKvs(true);
+    try {
+      const probeResult = await invoke('runKvsProbe');
+      setKvsProbe(probeResult);
+    } catch (err) {
+      setKvsProbe({
+        ok: false,
+        spike: '1.6',
+        error: err?.message || 'KVS probe invocation failed',
+      });
+    } finally {
+      setIsProbingKvs(false);
+    }
+  }, []);
+
   const savedAudit = status?.savedAudit ?? null;
   const stagedDiff = status?.stagedDiff ?? null;
   const verdicts = Array.isArray(savedAudit?.verdicts) ? savedAudit.verdicts : [];
@@ -173,7 +192,7 @@ const App = () => {
 
   return (
     <Stack space="space.150">
-      <Heading size="medium">SpecGate (Spike 1.5)</Heading>
+      <Heading size="medium">SpecGate (Spike 1.6)</Heading>
 
       <Inline space="space.100" alignBlock="center">
         <Text>
@@ -229,6 +248,13 @@ const App = () => {
         >
           {isProbingTwg ? 'Probing TWG...' : 'Run Spike 1.5 TWG Probe'}
         </Button>
+        <Button
+          appearance="default"
+          onClick={handleRunKvsProbe}
+          isDisabled={isProbingKvs || !status?.issueKey}
+        >
+          {isProbingKvs ? 'Probing KVS...' : 'Run Spike 1.6 KVS Probe'}
+        </Button>
         <Button appearance="default" onClick={loadStatus}>
           Refresh
         </Button>
@@ -242,6 +268,32 @@ const App = () => {
       <Text>
         Rovo not responding? Check Atlassian Rovo availability or click Refresh after the agent calls submit-audit.
       </Text>
+
+      {kvsProbe && (
+        <SectionMessage
+          appearance={kvsProbe.ok ? 'success' : 'warning'}
+          title={kvsProbe.ok ? 'Spike 1.6 KVS Probe Succeeded' : 'Spike 1.6 KVS Probe Issue'}
+        >
+          <Stack space="space.100">
+            <Text>
+              Key: <Code>{kvsProbe.testKey || 'n/a'}</Code> | UTF-8 bytes:{' '}
+              <Strong>{kvsProbe.writtenUtf8Bytes ?? 0}</Strong> (chars:{' '}
+              <Code>{kvsProbe.writtenCharLength ?? 0}</Code>)
+            </Text>
+            <Text>
+              Read-back match: <Code>{String(Boolean(kvsProbe.readBackMatches))}</Code> | Prefix query:{' '}
+              <Code>{String(Boolean(kvsProbe.prefixQueryMatched))}</Code> | Cleaned up:{' '}
+              <Code>{String(Boolean(kvsProbe.cleanedUp))}</Code>
+            </Text>
+            <Text>
+              Oversize guard ({kvsProbe.oversizeAttemptedBytes ?? 0} B):{' '}
+              <Code>{String(Boolean(kvsProbe.oversizeGuardBlocked))}</Code> (
+              <Code>{kvsProbe.oversizeErrorCode || 'none'}</Code>)
+            </Text>
+            {kvsProbe.error ? <Text>Error: {kvsProbe.error}</Text> : null}
+          </Stack>
+        </SectionMessage>
+      )}
 
       {twgProbe && (
         <SectionMessage

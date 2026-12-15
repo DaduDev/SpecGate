@@ -1,6 +1,6 @@
 import api, { route } from '@forge/api';
 import Resolver from '@forge/resolver';
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 
 const resolver = new Resolver();
 
@@ -422,6 +422,168 @@ resolver.define('runTwgProbe', async (req) => {
   });
 
   return result;
+});
+
+const KVS_KEY_REGEX = /^(?!\s+$)[a-zA-Z0-9:._\s-#]+$/;
+const KVS_MAX_KEY_LENGTH = 500;
+const KVS_SAFE_GUARD_BYTES = 204800; // 200 KiB pre-write guard under Forge's 240 KiB MAX_SIZE wall
+const KVS_TARGET_BYTES = 184320; // 180 KiB target diff storage cap
+
+function assertValidKvsWrite(key, value, maxBytes = KVS_SAFE_GUARD_BYTES) {
+  if (typeof key !== 'string' || key.length < 1 || key.length > KVS_MAX_KEY_LENGTH || !KVS_KEY_REGEX.test(key)) {
+    const err = new Error(`Invalid KVS key: ${String(key)}`);
+    err.code = 'INVALID_KVS_KEY';
+    throw err;
+  }
+
+  const serialized = JSON.stringify(value);
+  const utf8Bytes = Buffer.byteLength(serialized, 'utf8');
+  if (utf8Bytes > maxBytes) {
+    const err = new Error(`KVS payload size ${utf8Bytes} UTF-8 bytes exceeds guard limit ${maxBytes}`);
+    err.code = 'KVS_PAYLOAD_TOO_LARGE';
+    err.utf8Bytes = utf8Bytes;
+    err.maxBytes = maxBytes;
+    throw err;
+  }
+
+  return {
+    utf8Bytes,
+    charLength: serialized.length,
+  };
+}
+
+async function safeKvsSet(key, value, maxBytes = KVS_SAFE_GUARD_BYTES) {
+  const sizes = assertValidKvsWrite(key, value, maxBytes);
+  await kvs.set(key, value);
+  return sizes;
+}
+
+function buildUtf8ProbePayload(issueKey, targetBytes) {
+  const unit = 'SpecGate Δ✓ UTF-8 margin check 日本語 — ';
+  const chunkText = unit.repeat(20);
+  const payload = {
+    spike: '1.6',
+    issueKey,
+    marker: `probe-${issueKey}-${Date.now()}`,
+    chunkCount: 0,
+    chunks: [],
+  };
+
+  while (true) {
+    const candidate = `${payload.chunks.length}:${chunkText}`;
+    payload.chunks.push(candidate);
+    payload.chunkCount = payload.chunks.length;
+    const bytes = Buffer.byteLength(JSON.stringify(payload), 'utf8');
+    if (bytes > targetBytes) {
+      payload.chunks.pop();
+      payload.chunkCount = payload.chunks.length;
+      break;
+    }
+  }
+
+  return payload;
+}
+
+resolver.define('runKvsProbe', async (req) => {
+  const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
+  const issueKey = typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';
+  if (!issueKey) {
+    return {
+      ok: false,
+      spike: '1.6',
+      error: 'Missing Jira issueKey in resolver context',
+    };
+  }
+
+  const testKey = `spike16:margin:${issueKey}`;
+  const oversizeKey = `spike16:oversize:${issueKey}`;
+  let writtenUtf8Bytes = 0;
+  let writtenCharLength = 0;
+  let readBackMatches = false;
+  let prefixQueryMatched = false;
+  let prefixQueryCount = 0;
+  let oversizeGuardBlocked = false;
+  let oversizeAttemptedBytes = 0;
+  let oversizeErrorCode = null;
+  let cleanedUp = false;
+  let probeError = null;
+
+  try {
+    const testPayload = buildUtf8ProbePayload(issueKey, KVS_TARGET_BYTES - 1024);
+    const writeSizes = await safeKvsSet(testKey, testPayload, KVS_TARGET_BYTES);
+    writtenUtf8Bytes = writeSizes.utf8Bytes;
+    writtenCharLength = writeSizes.charLength;
+
+    const readBack = await kvs.get(testKey);
+    const readBackSerialized = readBack ? JSON.stringify(readBack) : '';
+    const readBackBytes = readBackSerialized ? Buffer.byteLength(readBackSerialized, 'utf8') : 0;
+    readBackMatches = Boolean(
+      readBack
+      && readBack.marker === testPayload.marker
+      && readBack.chunkCount === testPayload.chunkCount
+      && readBackBytes === writtenUtf8Bytes
+    );
+
+    const prefixResult = await kvs
+      .query()
+      .where('key', WhereConditions.beginsWith('spike16:'))
+      .limit(10)
+      .getMany();
+    const matchedRows = Array.isArray(prefixResult?.results) ? prefixResult.results : [];
+    prefixQueryCount = matchedRows.length;
+    prefixQueryMatched = matchedRows.some((entry) => entry?.key === testKey);
+
+    const oversizePayload = buildUtf8ProbePayload(issueKey, KVS_SAFE_GUARD_BYTES + 8192);
+    oversizeAttemptedBytes = Buffer.byteLength(JSON.stringify(oversizePayload), 'utf8');
+    try {
+      await safeKvsSet(oversizeKey, oversizePayload, KVS_SAFE_GUARD_BYTES);
+    } catch (guardErr) {
+      oversizeGuardBlocked = guardErr?.code === 'KVS_PAYLOAD_TOO_LARGE';
+      oversizeErrorCode = guardErr?.code ?? 'UNKNOWN_ERROR';
+    }
+  } catch (err) {
+    probeError = err?.message ?? String(err);
+    console.log('[Spike 1.6] KVS probe failed', {
+      issueKey,
+      testKey,
+      message: probeError,
+      code: err?.code ?? err?.name ?? null,
+    });
+  } finally {
+    try {
+      await kvs.delete(testKey);
+      const afterDelete = await kvs.get(testKey);
+      cleanedUp = afterDelete === undefined;
+    } catch (cleanupErr) {
+      console.log('[Spike 1.6] KVS cleanup failed', {
+        testKey,
+        message: cleanupErr?.message ?? String(cleanupErr),
+      });
+    }
+  }
+
+  const summary = {
+    ok: !probeError && readBackMatches && oversizeGuardBlocked && cleanedUp,
+    spike: '1.6',
+    issueKey,
+    testKey,
+    keyValid: KVS_KEY_REGEX.test(testKey) && testKey.length <= KVS_MAX_KEY_LENGTH,
+    writtenUtf8Bytes,
+    writtenCharLength,
+    multiByteDeltaBytes: writtenUtf8Bytes - writtenCharLength,
+    readBackMatches,
+    prefixQueryMatched,
+    prefixQueryCount,
+    oversizeAttemptedBytes,
+    oversizeGuardBlocked,
+    oversizeErrorCode,
+    cleanedUp,
+    error: probeError,
+    testedAt: new Date().toISOString(),
+  };
+
+  console.log('[Spike 1.6] KVS probe summary', summary);
+  return summary;
 });
 
 resolver.define('clearSpikeAudit', async (req) => {
