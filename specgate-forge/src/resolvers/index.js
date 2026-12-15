@@ -231,14 +231,14 @@ resolver.define('runConfluenceProbe', async (req) => {
 });
 
 const TWG_ECHO_QUERY = `
-  query {
+  query specgate_twgEcho {
     echo(myString: "SpecGate TWG Probe")
   }
 `;
 
 const TWG_CURATED_QUERY_NAME = 'jiraWorkItemHierarchy';
 const TWG_JIRA_HIERARCHY_QUERY = `
-  query SpecGate_JiraHierarchy($workItemAri: ID!) {
+  query specgate_jiraHierarchy($workItemAri: ID!) {
     jiraWorkItemHierarchy(
       id: $workItemAri
       kinds: [PARENT, CHILD, BLOCKS, BLOCKED_BY, LINKED]
@@ -249,7 +249,9 @@ const TWG_JIRA_HIERARCHY_QUERY = `
           __typename
           ... on JiraWorkItem {
             id
-            title
+            key
+            summary
+            webUrl
           }
         }
       }
@@ -368,7 +370,9 @@ resolver.define('runTwgProbe', async (req) => {
     .map((node) => ({
       type: node.__typename ?? 'Unknown',
       id: node.id ?? null,
-      title: node.title ?? null,
+      key: node.key ?? null,
+      title: node.summary ?? null,
+      webUrl: node.webUrl ?? null,
     }));
 
   const combinedErrors = [
