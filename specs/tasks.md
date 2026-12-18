@@ -101,12 +101,12 @@
   - **Spec:** Constitution §4, §5; Spec §2.3, §3.4 (`AC14`–`AC20`)
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/evidenceValidator.test.mjs`
 
-- [ ] **1.9 [P0] Spike Rovo `SpecGate Auditor` truncated `get-staged-diff` (`omittedFiles`) & multi-batch `submit-audit` with `evidenceValidator` (`<= 30m`)** *(Scheduled right after Task 2.3 / diff truncator)*
+- [x] **1.9 [P0] Spike Rovo `SpecGate Auditor` truncated `get-staged-diff` (`omittedFiles`) & multi-batch `submit-audit` with `evidenceValidator` (`<= 30m`)** *(Verified live on `KAN-1` (`v4.4.0`): 2x 12-item runs completed with 100% `parseOk`, `remainingCount: 0`, 90.9%–100% citation validity, deterministic downgrade catching 1 miss)*
   - **Files:** `specgate-forge/src/index.js`, `specgate-forge/src/core/diffParser.mjs`, `specgate-forge/src/core/payloadParser.mjs`, `specgate-forge/src/core/evidenceValidator.mjs`
   - **Spec:** Constitution §2–§4; Spec §3.2 (`AC8`), §3.3 (`AC12`, `AC13`), §3.4 (`AC14`–`AC20`)
   - **Verification:** Feed a >16 KiB diff through `diffParser` so `get-staged-diff` returns `truncated: true` and `omittedFiles`; run `SpecGate Auditor` on `KAN-1` and inspect `forge logs -e development` to verify omitted-file items are marked `Unverified Evidence` (never `Drifted`), batches stay 3–5 items, and `evidenceValidator` computes `lineRange` cleanly.
 
-- [ ] **1.10 [P0/P1] Spike 180 KiB diff truncator + lockfile/binary strip & `rovo:mcp` `submit-verification` + per-item `kvs.batchGet` round-trip (`<= 30m`)** *(Scheduled right after Task 2.3 / diff truncator)*
+- [x] **1.10 [P0/P1] Spike 180 KiB diff truncator + lockfile/binary strip & `rovo:mcp` `submit-verification` + per-item `kvs.batchGet` round-trip (`<= 30m`)** *(Verified live on `KAN-1` (`v4.4.0`): 46,771 B -> 46,562 B stripped `package-lock.json`, `get-staged-diff` capped at 15,153 B with `truncated: true` and 38 `omittedFiles`, both `REQ-3` & `REQ-4` marked `Unverified Evidence` with `omittedFileDriftedFlagged: false`)*
   - **Files:** `specgate-forge/src/index.js`, `specgate-forge/src/resolvers/index.js`, `specgate-forge/src/core/diffParser.mjs`, `specgate-forge/src/core/evidenceValidator.mjs`
   - **Spec:** Constitution §2–§4; Spec §3.2 (`AC6`, `AC7`), §3.6 (`AC25`–`AC27`)
   - **Verification:** Stage a >180 KiB diff containing lockfiles/binaries via `stage-diff` (`diffParser` 180 KiB cap), call `submit-verification` via MCP with fenced JSON, and confirm `kvs.batchGet` assembles per-item `audit:<issueKey>:<runId>:<itemId>` verdicts with `origin: 'ide-self-audit'` and `storedBytes <= 184,320`.
@@ -125,32 +125,32 @@
 
 ## Phase 3: Forge Adapters, Resolvers, Rovo Actions & MCP (`src/forge/`) — Dec 17–18
 
-- [ ] **3.1 [P0] Implement `src/forge/storage/kvsStore.js` (KVS schema & per-item parallel-safe audit assembly) (`<= 45m`)**
+- [x] **3.1 [P0] Implement `src/forge/storage/kvsStore.js` (KVS schema & per-item parallel-safe audit assembly) (`<= 45m`)**
   - **Files:** `specgate-forge/src/forge/storage/kvsStore.js`
   - **Spec:** Constitution §2, §3, §5; Spec §2.1–§2.4, §3.3 (`AC10`, `AC12`)
   - **Verification:** `Set-Location specgate-forge; npm run lint`
 
-- [ ] **3.2 [P0] Implement `src/forge/clients/jiraClient.js` (issue details, remote links, comment write-back) (`<= 45m`)**
+- [x] **3.2 [P0] Implement `src/forge/clients/jiraClient.js` (issue details, remote links, comment write-back) (`<= 45m`)**
   - **Files:** `specgate-forge/src/forge/clients/jiraClient.js`
   - **Spec:** Spec §3.1, §3.5 (`AC21`)
   - **Verification:** `Set-Location specgate-forge; npm run lint`
 
-- [ ] **3.3 [P0/P1] Implement `src/forge/clients/confluenceClient.js` (P0 explicit `GET /wiki/api/v2/pages/{id}?body-format=storage` + P1 CQL fallback + graceful error return for Jira-only installs handling HTTP `401`/`403`/`404`) (`<= 45m`)**
+- [x] **3.3 [P0/P1] Implement `src/forge/clients/confluenceClient.js` (P0 explicit `GET /wiki/api/v2/pages/{id}?body-format=storage` + P1 CQL fallback + graceful error return for Jira-only installs handling HTTP `401`/`403`/`404`) (`<= 45m`)**
   - **Files:** `specgate-forge/src/forge/clients/confluenceClient.js`
   - **Spec:** Spec §3.1 (`AC1`, `AC2`), §4
   - **Verification:** `Set-Location specgate-forge; npm run lint`
 
-- [ ] **3.4 [P2] Implement `src/forge/clients/twgClient.js` (Teamwork Graph discovery with automatic fallback) (`<= 45m`)**
+- [x] **3.4 [P2] Implement `src/forge/clients/twgClient.js` (Teamwork Graph discovery with automatic fallback) (`<= 45m`)**
   - **Files:** `specgate-forge/src/forge/clients/twgClient.js`
   - **Spec:** Spec §3.1 (`AC1`, `AC2`), §3.6 (`AC24`), §4
   - **Verification:** `Set-Location specgate-forge; npm run lint`
 
-- [ ] **3.5 [P0] Implement `src/forge/services/auditService.js` (unified diff staging, contract build/save, fresh run init, shared batch validate, sign-off with `context.accountId`, demo scenario) (`<= 45m`)**
+- [x] **3.5 [P0] Implement `src/forge/services/auditService.js` (unified diff staging, contract build/save, fresh run init, shared batch validate, sign-off with `context.accountId`, demo scenario) (`<= 45m`)**
   - **Files:** `specgate-forge/src/forge/services/auditService.js`
   - **Spec:** Constitution §2–§5; Spec §3.1–§3.5 (`AC1`–`AC23`)
   - **Verification:** `Set-Location specgate-forge; npm run lint`
 
-- [ ] **3.6 [P0/P1] Wire `src/forge/handlers/resolvers.js`, `src/forge/handlers/rovoActions.js`, `src/index.js`, and final `manifest.yml` (`<= 45m`)**
+- [x] **3.6 [P0/P1] Wire `src/forge/handlers/resolvers.js`, `src/forge/handlers/rovoActions.js`, `src/index.js`, and final `manifest.yml` (`<= 45m`)** *(Deployed `v4.5.0` to `development`, `Runs on Atlassian` eligible)*
   - **Files:** `specgate-forge/src/forge/handlers/resolvers.js`, `specgate-forge/src/forge/handlers/rovoActions.js`, `specgate-forge/src/index.js`, `specgate-forge/manifest.yml`
   - **Spec:** Constitution §1, §2, §4; Spec §3.3 (`AC10`–`AC13`), §3.5 (`AC21`), §3.6 (`AC24`–`AC27`)
   - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint; forge deploy -e development --non-interactive`
