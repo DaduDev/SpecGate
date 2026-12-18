@@ -18,20 +18,15 @@ const POLL_TIMEOUT_MS = 180000;
 const App = () => {
   const [status, setStatus] = useState(null);
   const [rovoEnabled, setRovoEnabled] = useState(null);
+  const [isSeeding, setIsSeeding] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [isPolling, setIsPolling] = useState(false);
   const [pollTimedOut, setPollTimedOut] = useState(false);
-  const [isProbingConfluence, setIsProbingConfluence] = useState(false);
-  const [confluenceProbe, setConfluenceProbe] = useState(null);
-  const [isProbingTwg, setIsProbingTwg] = useState(false);
-  const [twgProbe, setTwgProbe] = useState(null);
-  const [isProbingKvs, setIsProbingKvs] = useState(false);
-  const [kvsProbe, setKvsProbe] = useState(null);
-  const [isProbingComment, setIsProbingComment] = useState(false);
-  const [commentProbe, setCommentProbe] = useState(null);
+  const [seedMessage, setSeedMessage] = useState(null);
   const [error, setError] = useState(null);
 
-  const pollStartSavedAtRef = useRef(null);
+  const pollStartAuditedAtRef = useRef(null);
   const pollStartedAtRef = useRef(0);
 
   const loadStatus = useCallback(async () => {
@@ -41,7 +36,7 @@ const App = () => {
       setStatus(data);
       return data;
     } catch (err) {
-      setError(err?.message || 'Failed to load Spike 1.2 status');
+      setError(err?.message || 'Failed to load Spike 1.9/1.10 status');
       return null;
     }
   }, []);
@@ -63,8 +58,13 @@ const App = () => {
 
     const timerId = setInterval(async () => {
       const data = await loadStatus();
-      const latestSavedAt = data?.savedAudit?.savedAt ?? null;
-      if (latestSavedAt && latestSavedAt !== pollStartSavedAtRef.current) {
+      const report = data?.auditReport ?? null;
+      const hasNewSubmission =
+        report &&
+        report.submittedItemIds?.length > 0 &&
+        report.auditedAt !== pollStartAuditedAtRef.current;
+
+      if (hasNewSubmission && report.remainingItemIds?.length === 0) {
         setIsPolling(false);
         setPollTimedOut(false);
         return;
@@ -77,6 +77,55 @@ const App = () => {
 
     return () => clearInterval(timerId);
   }, [isPolling, loadStatus]);
+
+  const handleSeed = useCallback(
+    async (mode) => {
+      setError(null);
+      setSeedMessage(null);
+      setIsPolling(false);
+      setPollTimedOut(false);
+      setIsSeeding(true);
+      try {
+        const resolverName = mode === '1.10' ? 'seedSpike110' : 'seedSpike19';
+        const res = await invoke(resolverName);
+        if (!res?.ok) {
+          setError(res?.error || `Failed to seed Spike ${mode}`);
+        } else {
+          setSeedMessage(
+            `Seeded Spike ${res.spikeMode} on ${res.issueKey}: ${res.contractItemCount} items, ` +
+              `storedDiff=${res.storedDiffBytes} B, agentPreview=${res.agentPreviewBytes} B ` +
+              `(truncated=${String(res.agentTruncated)}, omittedFiles=${res.omittedFilesCount}), runId=${res.runId}`
+          );
+        }
+        await loadStatus();
+      } catch (err) {
+        setError(err?.message || `Failed to seed Spike ${mode}`);
+      } finally {
+        setIsSeeding(false);
+      }
+    },
+    [loadStatus]
+  );
+
+  const handleResetRun = useCallback(async () => {
+    setError(null);
+    setIsPolling(false);
+    setPollTimedOut(false);
+    setIsResetting(true);
+    try {
+      const res = await invoke('startNewSpikeRun');
+      if (!res?.ok) {
+        setError(res?.error || 'Failed to allocate a fresh audit run');
+      } else {
+        setSeedMessage(`Allocated fresh audit run ${res.runId} for Spike ${res.spikeMode}.`);
+      }
+      await loadStatus();
+    } catch (err) {
+      setError(err?.message || 'Failed to reset audit run');
+    } finally {
+      setIsResetting(false);
+    }
+  }, [loadStatus]);
 
   const handleLaunchRovo = useCallback(async () => {
     const issueKey = status?.issueKey;
@@ -97,7 +146,20 @@ const App = () => {
         return;
       }
 
-      pollStartSavedAtRef.current = status?.savedAudit?.savedAt ?? null;
+      // If previous run already has submitted items, allocate a fresh runId first so re-audits never collide.
+      let activeReport = status?.auditReport ?? null;
+      if (!activeReport || (activeReport.submittedItemIds?.length ?? 0) > 0) {
+        const fresh = await invoke('startNewSpikeRun');
+        if (!fresh?.ok) {
+          setError(fresh?.error || 'Seed Spike 1.9 or 1.10 before launching Rovo.');
+          setIsLaunching(false);
+          return;
+        }
+        const refreshed = await loadStatus();
+        activeReport = refreshed?.auditReport ?? null;
+      }
+
+      pollStartAuditedAtRef.current = activeReport?.auditedAt ?? null;
       pollStartedAtRef.current = Date.now();
       setIsPolling(true);
 
@@ -105,7 +167,7 @@ const App = () => {
         type: 'forge',
         agentKey: 'specgate-auditor',
         agentName: 'SpecGate Auditor',
-        prompt: `Audit Jira issue ${issueKey}.`,
+        prompt: `Audit Jira issue ${issueKey} against its Spec Contract and staged diff using get-spec-contract, get-staged-diff, and submit-audit.`,
       });
     } catch (err) {
       setIsPolling(false);
@@ -113,110 +175,27 @@ const App = () => {
     } finally {
       setIsLaunching(false);
     }
-  }, [status]);
+  }, [loadStatus, status]);
 
-  const handleClear = useCallback(async () => {
-    setError(null);
-    setIsPolling(false);
-    setPollTimedOut(false);
-    try {
-      await invoke('clearSpikeAudit');
-      await loadStatus();
-    } catch (err) {
-      setError(err?.message || 'Failed to clear saved Spike 1.2 result');
-    }
-  }, [loadStatus]);
-
-  const handleRunConfluenceProbe = useCallback(async () => {
-    setError(null);
-    setIsProbingConfluence(true);
-    try {
-      const probeResult = await invoke('runConfluenceProbe');
-      setConfluenceProbe(probeResult);
-    } catch (err) {
-      setConfluenceProbe({
-        ok: true,
-        spike: '1.4',
-        confluenceAvailable: false,
-        jiraOnlyFallback: true,
-        reason: err?.message || 'Confluence probe invocation failed',
-      });
-    } finally {
-      setIsProbingConfluence(false);
-    }
-  }, []);
-
-  const handleRunTwgProbe = useCallback(async () => {
-    setError(null);
-    setIsProbingTwg(true);
-    try {
-      const probeResult = await invoke('runTwgProbe');
-      setTwgProbe(probeResult);
-    } catch (err) {
-      setTwgProbe({
-        ok: true,
-        spike: '1.5',
-        twgAvailable: false,
-        fallbackLocked: true,
-        echoOk: false,
-        curatedQueryName: 'jiraWorkItemHierarchy',
-        nodeCount: 0,
-        errors: [{ message: err?.message || 'TWG probe invocation failed' }],
-      });
-    } finally {
-      setIsProbingTwg(false);
-    }
-  }, []);
-
-  const handleRunKvsProbe = useCallback(async () => {
-    setError(null);
-    setIsProbingKvs(true);
-    try {
-      const probeResult = await invoke('runKvsProbe');
-      setKvsProbe(probeResult);
-    } catch (err) {
-      setKvsProbe({
-        ok: false,
-        spike: '1.6',
-        error: err?.message || 'KVS probe invocation failed',
-      });
-    } finally {
-      setIsProbingKvs(false);
-    }
-  }, []);
-
-  const handleRunCommentProbe = useCallback(async () => {
-    setError(null);
-    setIsProbingComment(true);
-    try {
-      const probeResult = await invoke('runCommentMyselfProbe');
-      setCommentProbe(probeResult);
-    } catch (err) {
-      setCommentProbe({
-        ok: false,
-        spike: '1.7',
-        error: err?.message || 'Spike 1.7 Comment/Myself probe invocation failed',
-      });
-    } finally {
-      setIsProbingComment(false);
-    }
-  }, []);
-
-  const savedAudit = status?.savedAudit ?? null;
+  const spikeMode = status?.spikeConfig?.spikeMode ?? 'none';
+  const contract = status?.contract ?? null;
   const stagedDiff = status?.stagedDiff ?? null;
-  const verdicts = Array.isArray(savedAudit?.verdicts) ? savedAudit.verdicts : [];
-  const diffPreview = typeof stagedDiff?.diff === 'string'
-    ? stagedDiff.diff.split(/\r?\n/).filter(Boolean).slice(0, 2).join(' | ').slice(0, 160)
-    : '';
+  const agentPreview = status?.agentPreview ?? null;
+  const auditReport = status?.auditReport ?? null;
+  const results = Array.isArray(auditReport?.results) ? auditReport.results : [];
+  const counts = auditReport?.counts ?? null;
 
   return (
     <Stack space="space.150">
-      <Heading size="medium">SpecGate (Spike 1.7)</Heading>
+      <Heading size="medium">SpecGate (Spikes 1.9 &amp; 1.10 Harness)</Heading>
 
       <Inline space="space.100" alignBlock="center">
         <Text>
           Issue: <Strong>{status?.issueKey ?? 'Loading...'}</Strong>
         </Text>
+        <Lozenge appearance={spikeMode === '1.10' ? 'moved' : spikeMode === '1.9' ? 'inprogress' : 'default'}>
+          {spikeMode === 'none' ? 'No Seed' : `Spike ${spikeMode}`}
+        </Lozenge>
         <Lozenge appearance={rovoEnabled ? 'success' : rovoEnabled === false ? 'removed' : 'inprogress'}>
           {rovoEnabled === null ? 'Checking Rovo' : rovoEnabled ? 'Rovo Enabled' : 'Rovo Disabled'}
         </Lozenge>
@@ -234,8 +213,14 @@ const App = () => {
       {pollTimedOut && (
         <SectionMessage appearance="information" title="Polling timed out (3m)">
           <Text>
-            No new KVS write detected within 3 minutes. Click Refresh after the agent completes.
+            Click Refresh to inspect partial or completed KVS audit submissions.
           </Text>
+        </SectionMessage>
+      )}
+
+      {seedMessage && (
+        <SectionMessage appearance="information" title="Spike Seed / Run Ready">
+          <Text>{seedMessage}</Text>
         </SectionMessage>
       )}
 
@@ -247,219 +232,102 @@ const App = () => {
 
       <Inline space="space.100">
         <Button
+          appearance="default"
+          onClick={() => handleSeed('1.9')}
+          isDisabled={isSeeding || !status?.issueKey}
+        >
+          {isSeeding ? 'Seeding...' : 'Seed Spike 1.9 (12 items / ~15 KiB)'}
+        </Button>
+        <Button
+          appearance="default"
+          onClick={() => handleSeed('1.10')}
+          isDisabled={isSeeding || !status?.issueKey}
+        >
+          {isSeeding ? 'Seeding...' : 'Seed Spike 1.10 (~45 KiB Truncated)'}
+        </Button>
+        <Button
           appearance="primary"
           onClick={handleLaunchRovo}
-          isDisabled={isLaunching || rovoEnabled !== true || !status?.issueKey}
+          isDisabled={isLaunching || rovoEnabled !== true || !contract || !stagedDiff}
         >
           {isLaunching ? 'Opening Rovo...' : 'Audit with SpecGate Auditor'}
         </Button>
         <Button
           appearance="default"
-          onClick={handleRunConfluenceProbe}
-          isDisabled={isProbingConfluence || !status?.issueKey}
+          onClick={handleResetRun}
+          isDisabled={isResetting || !contract || !stagedDiff}
         >
-          {isProbingConfluence ? 'Probing Confluence...' : 'Run Spike 1.4 Probe'}
+          {isResetting ? 'Resetting...' : 'Reset Audit Run'}
         </Button>
-        <Button
-          appearance="default"
-          onClick={handleRunTwgProbe}
-          isDisabled={isProbingTwg || !status?.issueKey}
-        >
-          {isProbingTwg ? 'Probing TWG...' : 'Run Spike 1.5 TWG Probe'}
-        </Button>
-        <Button
-          appearance="default"
-          onClick={handleRunKvsProbe}
-          isDisabled={isProbingKvs || !status?.issueKey}
-        >
-          {isProbingKvs ? 'Probing KVS...' : 'Run Spike 1.6 KVS Probe'}
-        </Button>
-        <Button
-          appearance="default"
-          onClick={handleRunCommentProbe}
-          isDisabled={isProbingComment || !status?.issueKey}
-        >
-          {isProbingComment ? 'Probing Comment/Myself...' : 'Run Spike 1.7 Comment/Myself Probe'}
-        </Button>
-        <Button appearance="default" onClick={loadStatus}>
+        <Button appearance="subtle" onClick={loadStatus}>
           Refresh
         </Button>
-        {savedAudit && (
-          <Button appearance="subtle" onClick={handleClear}>
-            Clear Saved
-          </Button>
-        )}
       </Inline>
 
       <Text>
-        Rovo not responding? Check Atlassian Rovo availability or click Refresh after the agent calls submit-audit.
+        Rovo not responding? Click Refresh after Rovo calls <Code>submit-audit</Code>, or inspect <Code>forge logs -e development</Code>.
       </Text>
 
-      {commentProbe && (
+      {contract && stagedDiff ? (
         <SectionMessage
-          appearance={commentProbe.ok ? 'success' : 'warning'}
-          title={
-            commentProbe.ok
-              ? 'Spike 1.7 Comment & /myself Probe Succeeded'
-              : 'Spike 1.7 Comment & /myself Probe Issue'
-          }
+          appearance={agentPreview?.truncated ? 'warning' : 'information'}
+          title={`Seeded Contract (${contract.items?.length ?? 0} items) & Staged Diff`}
         >
-          <Stack space="space.100">
+          <Stack space="space.075">
             <Text>
-              <Code>/myself</Code>: HTTP <Code>{commentProbe.myself?.status ?? 'n/a'}</Code> | Display Name:{' '}
-              <Strong>{commentProbe.myself?.displayName || 'n/a'}</Strong> | Account ID:{' '}
-              <Code>{commentProbe.myself?.accountId || 'n/a'}</Code>
+              Stored Diff: <Strong>{stagedDiff.storedBytes ?? 0}</Strong> B (original {stagedDiff.originalBytes ?? 0} B) | Stripped:{' '}
+              <Code>{(stagedDiff.strippedFiles || []).join(', ') || 'none'}</Code>
             </Text>
             <Text>
-              ADF Comment: HTTP <Code>{commentProbe.comment?.status ?? 'n/a'}</Code> | Comment ID:{' '}
-              <Strong>{commentProbe.comment?.commentId || 'n/a'}</Strong>
+              Agent <Code>get-staged-diff</Code>: <Strong>{agentPreview?.diffBytes ?? 0}</Strong> B | Truncated:{' '}
+              <Code>{String(Boolean(agentPreview?.truncated))}</Code> | Omitted files:{' '}
+              <Strong>{agentPreview?.omittedFiles?.length ?? 0}</Strong>
             </Text>
-            {commentProbe.myself?.error ? <Text>Myself error: {commentProbe.myself.error}</Text> : null}
-            {commentProbe.comment?.error ? <Text>Comment error: {commentProbe.comment.error}</Text> : null}
-            {commentProbe.error ? <Text>Error: {commentProbe.error}</Text> : null}
-          </Stack>
-        </SectionMessage>
-      )}
-
-      {kvsProbe && (
-        <SectionMessage
-          appearance={kvsProbe.ok ? 'success' : 'warning'}
-          title={kvsProbe.ok ? 'Spike 1.6 KVS Probe Succeeded' : 'Spike 1.6 KVS Probe Issue'}
-        >
-          <Stack space="space.100">
-            <Text>
-              Key: <Code>{kvsProbe.testKey || 'n/a'}</Code> | UTF-8 bytes:{' '}
-              <Strong>{kvsProbe.writtenUtf8Bytes ?? 0}</Strong> (chars:{' '}
-              <Code>{kvsProbe.writtenCharLength ?? 0}</Code>)
-            </Text>
-            <Text>
-              Read-back match: <Code>{String(Boolean(kvsProbe.readBackMatches))}</Code> | Prefix query:{' '}
-              <Code>{String(Boolean(kvsProbe.prefixQueryMatched))}</Code> | Cleaned up:{' '}
-              <Code>{String(Boolean(kvsProbe.cleanedUp))}</Code>
-            </Text>
-            <Text>
-              Oversize guard ({kvsProbe.oversizeAttemptedBytes ?? 0} B):{' '}
-              <Code>{String(Boolean(kvsProbe.oversizeGuardBlocked))}</Code> (
-              <Code>{kvsProbe.oversizeErrorCode || 'none'}</Code>)
-            </Text>
-            {kvsProbe.error ? <Text>Error: {kvsProbe.error}</Text> : null}
-          </Stack>
-        </SectionMessage>
-      )}
-
-      {twgProbe && (
-        <SectionMessage
-          appearance={twgProbe.twgAvailable ? 'success' : 'warning'}
-          title={
-            twgProbe.twgAvailable
-              ? 'Spike 1.5 TWG Probe Succeeded'
-              : 'Spike 1.5 TWG Unavailable (Fallback Locked)'
-          }
-        >
-          <Stack space="space.100">
-            <Text>
-              Echo OK: <Code>{String(Boolean(twgProbe.echoOk))}</Code> (HTTP{' '}
-              <Code>{twgProbe.echoStatus ?? 'n/a'}</Code>) | Curated:{' '}
-              <Code>{twgProbe.curatedQueryName}</Code> (HTTP{' '}
-              <Code>{twgProbe.curatedStatus ?? 'n/a'}</Code>)
-            </Text>
-            <Text>
-              ARI: <Code>{twgProbe.workItemAri || 'n/a'}</Code> | Nodes:{' '}
-              <Strong>{twgProbe.nodeCount ?? 0}</Strong>
-            </Text>
-            {Array.isArray(twgProbe.errors) && twgProbe.errors.length > 0 && (
+            {agentPreview?.omittedFiles?.length > 0 && (
               <Text>
-                Errors:{' '}
+                Omitted paths:{' '}
                 <Code>
-                  {twgProbe.errors
-                    .map((e) => e?.message || JSON.stringify(e))
-                    .join('; ')
-                    .slice(0, 200)}
+                  {agentPreview.omittedFiles
+                    .slice(0, 5)
+                    .map((f) => `${f.path}(+${f.addedLines})`)
+                    .join(', ')}
+                  {agentPreview.omittedFiles.length > 5 ? ', ...' : ''}
                 </Code>
               </Text>
             )}
           </Stack>
         </SectionMessage>
-      )}
-
-      {confluenceProbe && (
-        confluenceProbe.jiraOnlyFallback ? (
-          <SectionMessage appearance="warning" title="Confluence unavailable (Jira-only fallback active)">
-            <Stack space="space.100">
-              <Text>
-                Fallback: <Code>jiraOnlyFallback: true</Code> | Confluence available:{' '}
-                <Code>false</Code>
-              </Text>
-              <Text>Reason: {confluenceProbe.reason || 'Confluence not connected or unauthorized'}</Text>
-              <Text>
-                Remote links: <Strong>{confluenceProbe.remoteLinkCount ?? 0}</Strong> | Extracted page IDs:{' '}
-                <Code>{(confluenceProbe.extractedPageIds || []).join(', ') || 'none'}</Code>
-              </Text>
-            </Stack>
-          </SectionMessage>
-        ) : (
-          <SectionMessage appearance="success" title="Spike 1.4 Confluence Probe Succeeded">
-            <Stack space="space.100">
-              <Text>
-                Remote links: <Strong>{confluenceProbe.remoteLinkCount ?? 0}</Strong> | Extracted page IDs:{' '}
-                <Code>{(confluenceProbe.extractedPageIds || []).join(', ') || 'none'}</Code>
-              </Text>
-              <Text>
-                CQL (<Code>type=page</Code>): HTTP <Code>{confluenceProbe.cqlProbe?.status ?? 'n/a'}</Code> | Hits:{' '}
-                <Strong>{confluenceProbe.cqlProbe?.cqlHitCount ?? 0}</Strong>
-              </Text>
-              {confluenceProbe.pageProbe ? (
-                <Text>
-                  Page v2 (<Code>{confluenceProbe.pageProbe.pageId}</Code>, source:{' '}
-                  <Code>{confluenceProbe.pageProbe.source}</Code>): HTTP{' '}
-                  <Code>{confluenceProbe.pageProbe.status ?? 'n/a'}</Code> | Storage length:{' '}
-                  <Strong>{confluenceProbe.pageProbe.storageFormatLength ?? 0}</Strong> chars
-                  {confluenceProbe.pageProbe.title ? ` (${confluenceProbe.pageProbe.title})` : ''}
-                </Text>
-              ) : (
-                <Text>No Confluence page ID found in remote links or CQL results to fetch v2 body.</Text>
-              )}
-            </Stack>
-          </SectionMessage>
-        )
-      )}
-
-      {stagedDiff ? (
-        <SectionMessage appearance="information" title={`Staged Diff (${stagedDiff.source})`}>
-          <Stack space="space.100">
-            <Text>
-              Source: <Code>{stagedDiff.source}</Code> | Staged at: <Code>{stagedDiff.stagedAt}</Code> | Bytes:{' '}
-              <Strong>{stagedDiff.diffBytes ?? 0}</Strong>
-            </Text>
-            {diffPreview ? (
-              <Text>
-                Preview: <Code>{diffPreview}</Code>
-              </Text>
-            ) : null}
-          </Stack>
-        </SectionMessage>
       ) : (
-        <Text>No staged diff saved in KVS yet for this issue. Stage via MCP and click Refresh.</Text>
+        <Text>No Spike 1.9 or 1.10 dataset seeded yet for this issue.</Text>
       )}
 
-      {savedAudit ? (
-        <SectionMessage appearance="success" title={`Saved KVS Audit (${savedAudit.origin})`}>
-          <Stack space="space.100">
+      {auditReport ? (
+        <SectionMessage
+          appearance={auditReport.remainingItemIds?.length === 0 ? 'success' : 'information'}
+          title={`Audit Run ${auditReport.auditId} (calls: ${status?.callCount ?? 0})`}
+        >
+          <Stack space="space.075">
             <Text>
-              Saved at: <Code>{savedAudit.savedAt}</Code> | Verdicts: <Strong>{savedAudit.verdictCount}</Strong>
+              Submitted: <Strong>{auditReport.submittedItemIds?.length ?? 0}</Strong> | Remaining:{' '}
+              <Code>{(auditReport.remainingItemIds || []).join(', ') || 'none'}</Code>
             </Text>
-            {savedAudit.summary ? <Text>Summary: {savedAudit.summary}</Text> : null}
-            {verdicts.map((item, index) => (
-              <Text key={`${item?.itemId ?? index}`}>
-                <Strong>{item?.itemId ?? `ITEM-${index + 1}`}</Strong> [{item?.verdict ?? 'Unknown'}]{' '}
-                {item?.filePath ? <Code>{item.filePath}</Code> : null} — {item?.reason ?? ''}
+            {counts && (
+              <Text>
+                Counts — Satisfied: <Strong>{counts.Satisfied ?? 0}</Strong> | Drifted:{' '}
+                <Strong>{counts.Drifted ?? 0}</Strong> | Conflict: <Strong>{counts.Conflict ?? 0}</Strong> | Unverified Evidence:{' '}
+                <Strong>{counts['Unverified Evidence'] ?? 0}</Strong>
+              </Text>
+            )}
+            {results.map((item) => (
+              <Text key={item.itemId}>
+                <Strong>{item.itemId}</Strong> [{item.displayStatus}]
+                {item.filePath ? ` (${item.filePath}${item.lineRange ? `:${item.lineRange}` : ''})` : ''}
+                {item.validationError ? ` — Validation: ${item.validationError}` : item.reason ? ` — ${item.reason}` : ''}
               </Text>
             ))}
           </Stack>
         </SectionMessage>
-      ) : (
-        <Text>No Spike 1.2 audit result saved in KVS yet for this issue.</Text>
-      )}
+      ) : null}
     </Stack>
   );
 };

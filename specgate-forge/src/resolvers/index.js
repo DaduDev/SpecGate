@@ -2,6 +2,14 @@ import api, { route } from '@forge/api';
 import Resolver from '@forge/resolver';
 import { kvs, WhereConditions } from '@forge/kvs';
 
+import { kvsKeys, normalizeIssueKey } from '../core/kvsGuard.mjs';
+import {
+  createFreshAuditRun,
+  loadSpikePanelState,
+  seedSpikeScenario,
+  spikeConfigKey,
+} from '../spikeStore.js';
+
 const resolver = new Resolver();
 
 function extractConfluencePageIds(remoteLinks) {
@@ -87,21 +95,90 @@ function summarizeFailureReason(cqlResult, pageResult) {
 
 resolver.define('getSpikeStatus', async (req) => {
   const rawIssueKey = req?.context?.extension?.issue?.key ?? 'unknown';
-  const issueKey = typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : 'UNKNOWN';
-  const [savedAudit, stagedDiff] = issueKey && issueKey !== 'UNKNOWN'
-    ? await Promise.all([
-        kvs.get(`spike12-audit:${issueKey}`),
-        kvs.get(`spike13-diff:${issueKey}`),
-      ])
-    : [null, null];
+  const issueKey = normalizeIssueKey(rawIssueKey) || 'UNKNOWN';
+  return loadSpikePanelState(issueKey);
+});
 
+resolver.define('seedSpike19', async (req) => {
+  const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
+  const issueKey = normalizeIssueKey(rawIssueKey);
+  if (!issueKey) {
+    return { ok: false, error: 'Missing Jira issueKey in resolver context' };
+  }
+  const result = await seedSpikeScenario(issueKey, '1.9');
+  console.log('[Spike 1.9] seeded', {
+    spikeMode: result.spikeMode,
+    issueKey: result.issueKey,
+    runId: result.runId,
+    contractItemCount: result.contractItemCount,
+    storedDiffBytes: result.storedDiffBytes,
+    agentTruncated: result.agentTruncated,
+    timestampIso: result.seededAt,
+  });
+  return result;
+});
+
+resolver.define('seedSpike110', async (req) => {
+  const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
+  const issueKey = normalizeIssueKey(rawIssueKey);
+  if (!issueKey) {
+    return { ok: false, error: 'Missing Jira issueKey in resolver context' };
+  }
+  const result = await seedSpikeScenario(issueKey, '1.10');
+  console.log('[Spike 1.10] seeded', {
+    spikeMode: result.spikeMode,
+    issueKey: result.issueKey,
+    runId: result.runId,
+    contractItemCount: result.contractItemCount,
+    storedDiffBytes: result.storedDiffBytes,
+    originalDiffBytes: result.originalDiffBytes,
+    strippedFiles: result.strippedFiles,
+    agentPreviewBytes: result.agentPreviewBytes,
+    agentTruncated: result.agentTruncated,
+    omittedFilesCount: result.omittedFilesCount,
+    omittedTargetItemMap: result.omittedTargetItemMap,
+    timestampIso: result.seededAt,
+  });
+  return result;
+});
+
+resolver.define('startNewSpikeRun', async (req) => {
+  const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
+  const issueKey = normalizeIssueKey(rawIssueKey);
+  if (!issueKey) {
+    return { ok: false, error: 'Missing Jira issueKey in resolver context' };
+  }
+  const [contract, stagedDiff, spikeConfig] = await Promise.all([
+    kvs.get(kvsKeys.contract(issueKey)),
+    kvs.get(kvsKeys.diff(issueKey)),
+    kvs.get(spikeConfigKey(issueKey)),
+  ]);
+  if (!contract || !stagedDiff) {
+    return {
+      ok: false,
+      error: 'Seed Spike 1.9 or Spike 1.10 first before starting a new audit run.',
+    };
+  }
+  const spikeMode = spikeConfig?.spikeMode || 'none';
+  const created = await createFreshAuditRun({
+    issueKey,
+    origin: 'rovo',
+    contract,
+    stagedDiff,
+    spikeMode,
+  });
+  console.log(spikeMode === '1.10' ? '[Spike 1.10] run_reset' : '[Spike 1.9] run_reset', {
+    spikeMode,
+    issueKey,
+    runId: created.runId,
+    itemCount: created.meta.itemIds.length,
+    timestampIso: created.meta.startedAt,
+  });
   return {
     ok: true,
-    spike: '1.4',
+    spikeMode,
     issueKey,
-    timestamp: new Date().toISOString(),
-    savedAudit: savedAudit ?? null,
-    stagedDiff: stagedDiff ?? null,
+    runId: created.runId,
   };
 });
 
@@ -686,13 +763,31 @@ resolver.define('runCommentMyselfProbe', async (req) => {
 
 resolver.define('clearSpikeAudit', async (req) => {
   const rawIssueKey = req?.context?.extension?.issue?.key ?? '';
-  const issueKey = typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';
+  const issueKey = normalizeIssueKey(rawIssueKey);
   if (issueKey) {
-    await kvs.delete(`spike12-audit:${issueKey}`);
+    const [contract, stagedDiff, spikeConfig] = await Promise.all([
+      kvs.get(kvsKeys.contract(issueKey)),
+      kvs.get(kvsKeys.diff(issueKey)),
+      kvs.get(spikeConfigKey(issueKey)),
+    ]);
+    if (contract && stagedDiff) {
+      const created = await createFreshAuditRun({
+        issueKey,
+        origin: 'rovo',
+        contract,
+        stagedDiff,
+        spikeMode: spikeConfig?.spikeMode || 'none',
+      });
+      return {
+        ok: true,
+        issueKey,
+        runId: created.runId,
+        clearedAt: created.meta.startedAt,
+      };
+    }
   }
   return {
     ok: true,
-    spike: '1.2',
     issueKey: issueKey || 'UNKNOWN',
     clearedAt: new Date().toISOString(),
   };

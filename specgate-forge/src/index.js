@@ -1,493 +1,437 @@
-import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
+
+import { formatAgentStagedDiff, stageUnifiedDiff } from './core/diffParser.mjs';
+import {
+  assembleAuditReport,
+  validateAuditBatchSubmission,
+} from './core/evidenceValidator.mjs';
+import { kvsKeys, normalizeIssueKey } from './core/kvsGuard.mjs';
+import { buildRetryHint } from './core/payloadParser.mjs';
+import {
+  batchGetItemSubmissions,
+  resolveOrCreateAuditRun,
+  safeKvsSet,
+  spikeConfigKey,
+} from './spikeStore.js';
 
 export { handler } from './resolvers/index.js';
 
-const SPIKE_DIFF_HEADER = `diff --git a/src/auth/tokenService.js b/src/auth/tokenService.js
-index 11a2b3c..44d5e6f 100644
---- a/src/auth/tokenService.js
-+++ b/src/auth/tokenService.js
-@@ -1,14 +1,38 @@
- import crypto from 'node:crypto';
- 
-+const ACCESS_TOKEN_TTL_SECONDS = 900;
-+const ISSUER_NAME = 'specgate-auth';
-+
-+/**
-+ * Issues a signed short-lived access token for the given subject.
-+ * @param {string} subject
-+ * @param {Record<string, unknown>} [claims]
-+ */
- export function issueAccessToken(subject, claims = {}) {
--  const issuedAt = Math.floor(Date.now() / 1000);
--  return {
--    sub: subject,
--    iat: issuedAt,
--    exp: issuedAt + 3600,
--  };
-+  if (!subject || typeof subject !== 'string' || !subject.trim()) {
-+    throw new Error('Subject claim is required when minting access tokens');
-+  }
-+  const issuedAt = Math.floor(Date.now() / 1000);
-+  const payload = {
-+    iss: ISSUER_NAME,
-+    sub: subject.trim(),
-+    iat: issuedAt,
-+    exp: issuedAt + ACCESS_TOKEN_TTL_SECONDS,
-+    jti: crypto.randomUUID(),
-+    ...claims,
-+  };
-+  return payload;
- }
-diff --git a/src/auth/tokenValidator.js b/src/auth/tokenValidator.js
-index 77a8b9c..88d9e0f 100644
---- a/src/auth/tokenValidator.js
-+++ b/src/auth/tokenValidator.js
-@@ -1,9 +1,24 @@
- export function validateAccessToken(token, nowSeconds = Math.floor(Date.now() / 1000)) {
-   if (!token || typeof token !== 'object') {
-     return { valid: false, reason: 'missing_token' };
-   }
--  if (token.exp <= nowSeconds) {
-+  if (typeof token.sub !== 'string' || !token.sub.trim()) {
-+    return { valid: false, reason: 'missing_subject' };
-+  }
-+  // Note: strict comparison without clock skew grace window
-+  if (typeof token.exp !== 'number' || token.exp <= nowSeconds) {
-     return { valid: false, reason: 'expired_token' };
-   }
--  return { valid: true };
-+  return {
-+    valid: true,
-+    subject: token.sub,
-+    expiresAt: token.exp,
-+  };
- }
-`;
-
-function buildSpikePaddingFile(index) {
-  const padded = String(index).padStart(2, '0');
-  return `diff --git a/src/auth/module${padded}.js b/src/auth/module${padded}.js
-index 10000${padded}..20000${padded} 100644
---- a/src/auth/module${padded}.js
-+++ b/src/auth/module${padded}.js
-@@ -1,6 +1,28 @@
-+export function verifySessionMetadata${padded}(sessionRecord, requestContext) {
-+  if (!sessionRecord || typeof sessionRecord !== 'object') {
-+    return { ok: false, code: 'INVALID_SESSION_${padded}' };
-+  }
-+  const tenantId = String(requestContext?.tenantId || '').trim();
-+  const actorId = String(sessionRecord.actorId || '').trim();
-+  if (!tenantId || !actorId) {
-+    return { ok: false, code: 'MISSING_CONTEXT_${padded}' };
-+  }
-+  const remainingTtl = Number(sessionRecord.expiresAt || 0) - Math.floor(Date.now() / 1000);
-+  if (!Number.isFinite(remainingTtl) || remainingTtl <= 0) {
-+    return { ok: false, code: 'SESSION_EXPIRED_${padded}' };
-+  }
-+  return {
-+    ok: true,
-+    module: 'auth-module-${padded}',
-+    tenantId,
-+    actorId,
-+    remainingTtl,
-+  };
-+}
-+
- export const MODULE_${padded}_VERSION = 2;
-`;
+function spikeLogPrefix(spikeMode) {
+  return spikeMode === '1.10' ? '[Spike 1.10]' : '[Spike 1.9]';
 }
 
-function buildSpikeDiffPayload(issueKey) {
-  const parts = [SPIKE_DIFF_HEADER];
-  const files = [
-    { filePath: 'src/auth/tokenService.js', addedLineCount: 22, removedLineCount: 7 },
-    { filePath: 'src/auth/tokenValidator.js', addedLineCount: 10, removedLineCount: 2 },
-  ];
-
-  // Pad with realistic auth module diffs to land cleanly inside ~12-16 KiB (U2 gate).
-  let idx = 1;
-  while (Buffer.byteLength(parts.join(''), 'utf8') < 13500) {
-    const padded = String(idx).padStart(2, '0');
-    parts.push(buildSpikePaddingFile(idx));
-    files.push({
-      filePath: `src/auth/module${padded}.js`,
-      addedLineCount: 21,
-      removedLineCount: 0,
-    });
-    idx += 1;
-  }
-
-  const diffText = parts.join('');
+function buildErrorResponse(code, message, retryHint = '', details = []) {
   return {
-    ok: true,
-    spike: '1.2',
-    issueKey,
-    source: 'spike_dummy',
-    stagedAt: '2026-12-14T18:00:00.000Z',
-    diffBytes: Buffer.byteLength(diffText, 'utf8'),
-    truncated: false,
-    omittedFiles: [],
-    files,
-    diffText,
+    ok: false,
+    error: {
+      code,
+      message,
+      ...(retryHint ? { retryHint } : {}),
+      ...(details.length > 0 ? { details } : {}),
+    },
   };
 }
 
-function stripMarkdownFences(rawText) {
-  const trimmed = rawText.trim();
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenceMatch ? fenceMatch[1].trim() : trimmed;
-}
-
-function normalizeIssueKey(rawIssueKey) {
-  return typeof rawIssueKey === 'string' ? rawIssueKey.trim().toUpperCase() : '';
-}
-
-const SECRET_KEY_PATTERN = /(token|secret|auth|password|cookie|credential|bearer|session)/i;
-
-function sanitizeContextForLog(value, depth = 0) {
-  if (value === null || value === undefined) {
-    return value ?? null;
-  }
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return value;
-  }
-  if (depth >= 3) {
-    return '[MaxDepth]';
-  }
-  if (Array.isArray(value)) {
-    return value.slice(0, 10).map((item) => sanitizeContextForLog(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    const out = {};
-    for (const [key, entry] of Object.entries(value)) {
-      out[key] = SECRET_KEY_PATTERN.test(key)
-        ? '[REDACTED]'
-        : sanitizeContextForLog(entry, depth + 1);
-    }
-    return out;
-  }
-  return String(value);
-}
-
-function logMcpDiagnostics(actionKey, payload, fnContext) {
-  const payloadObj = payload && typeof payload === 'object' ? payload : {};
-  const payloadContext = payloadObj.context && typeof payloadObj.context === 'object'
-    ? payloadObj.context
-    : null;
-  const fnCtxObj = fnContext && typeof fnContext === 'object' ? fnContext : null;
-
-  console.log('[Spike 1.3] MCP/Action diagnostics', {
-    actionKey,
-    payloadKeys: Object.keys(payloadObj),
-    payloadContextKeys: payloadContext ? Object.keys(payloadContext) : [],
-    payloadContext: sanitizeContextForLog(payloadContext),
-    fnContextKeys: fnCtxObj ? Object.keys(fnCtxObj) : [],
-    fnContextSummary: fnCtxObj
-      ? sanitizeContextForLog({
-          installContext: fnCtxObj.installContext ?? null,
-          workspaceId: fnCtxObj.workspaceId ?? null,
-          principal: fnCtxObj.principal ?? null,
-          actorAccountId: fnCtxObj.actorAccountId ?? null,
-          installationContexts: Array.isArray(fnCtxObj.installation?.contexts)
-            ? fnCtxObj.installation.contexts.map(String)
-            : null,
-        })
-      : null,
-    callerIndicators: {
-      hasPayloadContext: Boolean(payloadContext),
-      payloadAccountId: payloadContext?.accountId ?? null,
-      fnPrincipalAccountId: fnCtxObj?.principal?.accountId ?? null,
-      cloudId: payloadContext?.cloudId ?? null,
-      moduleKey: payloadContext?.moduleKey ?? null,
-      contextIssueKey: payloadContext?.jira?.issueKey ?? null,
-      hasJiraContext: Boolean(payloadContext?.jira),
-      hasConfluenceContext: Boolean(payloadContext?.confluence),
-    },
-  });
-}
-
-async function runJiraIssueProbe(mode, issueKey) {
-  try {
-    const client = mode === 'asUser' ? api.asUser() : api.asApp();
-    const res = await client.requestJira(
-      route`/rest/api/3/issue/${issueKey}?fields=summary,status`
-    );
-    if (!res.ok) {
-      let bodyPreview = '';
-      try {
-        bodyPreview = (await res.text()).slice(0, 200);
-      } catch {
-        bodyPreview = '';
-      }
-      const failure = {
-        ok: false,
-        mode,
-        issueKey,
-        status: res.status,
-        statusText: res.statusText || '',
-        bodyPreview,
-      };
-      console.log(`[Spike 1.3] get-spec-contract ${mode} Jira probe non-OK`, failure);
-      return failure;
-    }
-
-    let data = null;
-    try {
-      data = await res.json();
-    } catch {
-      data = null;
-    }
-    const success = {
-      ok: true,
-      mode,
-      issueKey,
-      status: res.status,
-      summary: data?.fields?.summary ?? null,
-      statusName: data?.fields?.status?.name ?? null,
-    };
-    console.log(`[Spike 1.3] get-spec-contract ${mode} Jira probe succeeded`, success);
-    return success;
-  } catch (err) {
-    const thrown = {
-      ok: false,
-      mode,
-      issueKey,
-      status: err?.status ?? err?.statusCode ?? null,
-      errorName: err?.name ?? 'Error',
-      message: err?.message ?? String(err),
-    };
-    console.log(`[Spike 1.3] get-spec-contract ${mode} Jira probe threw`, thrown);
-    return thrown;
-  }
-}
-
-export async function getSpecContractAction(payload, fnContext) {
+export async function getSpecContractAction(payload) {
   const issueKey = normalizeIssueKey(payload?.issueKey);
-  logMcpDiagnostics('get-spec-contract', payload, fnContext);
+  const timestampIso = new Date().toISOString();
 
   if (!issueKey) {
-    return {
-      ok: false,
-      error: {
-        code: 'SCHEMA_VALIDATION_ERROR',
-        message: 'issueKey is required',
-      },
-    };
+    return buildErrorResponse('SCHEMA_VALIDATION_ERROR', 'issueKey is required.');
   }
 
-  const asUserProbe = await runJiraIssueProbe('asUser', issueKey);
-  const asAppProbe = asUserProbe.ok
-    ? { skipped: true, reason: 'asUser probe succeeded' }
-    : await runJiraIssueProbe('asApp', issueKey);
+  const [contract, spikeConfig] = await Promise.all([
+    kvs.get(kvsKeys.contract(issueKey)),
+    kvs.get(spikeConfigKey(issueKey)),
+  ]);
 
-  console.log('[Spike 1.3] get-spec-contract Jira probe summary', {
+  const spikeMode = spikeConfig?.spikeMode || 'none';
+
+  if (!contract) {
+    console.log(`${spikeLogPrefix(spikeMode)} action`, {
+      spikeMode,
+      issueKey,
+      action: 'get-spec-contract',
+      timestampIso,
+      found: false,
+    });
+    return buildErrorResponse(
+      'MISSING_PREREQUISITE',
+      `No Spec Contract seeded or saved in KVS for ${issueKey}.`,
+      'Click "Seed Spike 1.9" or "Seed Spike 1.10" in the SpecGate Jira panel first.'
+    );
+  }
+
+  const enabledItems = (contract.items || []).filter((item) => item && item.enabled !== false);
+  console.log(`${spikeLogPrefix(spikeMode)} action`, {
+    spikeMode,
     issueKey,
-    asUserOk: asUserProbe.ok,
-    asUserStatus: asUserProbe.status ?? null,
-    asAppExecuted: !asUserProbe.ok,
-    asAppOk: asAppProbe.ok ?? null,
-    asAppStatus: asAppProbe.status ?? null,
+    action: 'get-spec-contract',
+    timestampIso,
+    found: true,
+    contractVersion: contract.version,
+    itemCount: enabledItems.length,
   });
 
   return {
     ok: true,
-    spike: '1.3',
+    spikeMode,
     issueKey,
-    contractVersion: 1,
-    jiraProbe: {
-      asUser: asUserProbe,
-      asApp: asAppProbe,
-    },
-    items: [
-      {
-        id: 'REQ-1',
-        category: 'requirement',
-        title: '15-minute access token TTL',
-        description: 'issueAccessToken must set access token expiration TTL to 900 seconds (15 minutes).',
-        enabled: true,
-      },
-      {
-        id: 'CON-1',
-        category: 'constraint',
-        title: 'Reject empty subject claim',
-        description: 'issueAccessToken must reject empty or missing subject claims before issuing a token.',
-        enabled: true,
-      },
-      {
-        id: 'EDGE-1',
-        category: 'edge_case',
-        title: 'Clock skew tolerance on expiry check',
-        description: 'validateAccessToken must allow a 30-second clock skew grace window when checking token.exp.',
-        enabled: true,
-      },
-      {
-        id: 'OOS-1',
-        category: 'out_of_scope',
-        title: 'Do not modify billing webhooks',
-        description: 'Staged diff must not modify any billing webhook handlers.',
-        enabled: true,
-      },
-    ],
+    contractVersion: contract.version,
+    items: enabledItems,
   };
 }
 
 export async function getStagedDiffAction(payload) {
   const issueKey = normalizeIssueKey(payload?.issueKey);
-  console.log('[Spike 1.2] get-staged-diff invoked', {
-    issueKey,
-    payloadKeys: payload && typeof payload === 'object' ? Object.keys(payload) : [],
-  });
+  const timestampIso = new Date().toISOString();
 
   if (!issueKey) {
-    return {
-      ok: false,
-      error: {
-        code: 'SCHEMA_VALIDATION_ERROR',
-        message: 'issueKey is required',
-      },
-    };
+    return buildErrorResponse('SCHEMA_VALIDATION_ERROR', 'issueKey is required.');
   }
 
-  const response = buildSpikeDiffPayload(issueKey);
-  console.log('[Spike 1.2] get-staged-diff payload size', {
+  const [stagedDiff, spikeConfig] = await Promise.all([
+    kvs.get(kvsKeys.diff(issueKey)),
+    kvs.get(spikeConfigKey(issueKey)),
+  ]);
+
+  const spikeMode = spikeConfig?.spikeMode || 'none';
+
+  if (!stagedDiff) {
+    console.log(`${spikeLogPrefix(spikeMode)} action`, {
+      spikeMode,
+      issueKey,
+      action: 'get-staged-diff',
+      timestampIso,
+      found: false,
+    });
+    return buildErrorResponse(
+      'MISSING_PREREQUISITE',
+      `No Staged Diff found in KVS for ${issueKey}.`,
+      'Stage a diff via panel seed or MCP stage-diff first.'
+    );
+  }
+
+  const agentDiff = formatAgentStagedDiff(stagedDiff);
+  if (!agentDiff.ok) {
+    return agentDiff;
+  }
+
+  console.log(`${spikeLogPrefix(spikeMode)} action`, {
+    spikeMode,
     issueKey,
-    diffBytes: response.diffBytes,
-    fileCount: response.files.length,
-  });
-  return response;
-}
-
-export async function submitRovoAuditAction(payload) {
-  const rawPayload = payload?.payload ?? payload?.verdictsJson;
-  console.log('[Spike 1.2] submit-audit invoked', {
-    payloadKeys: payload && typeof payload === 'object' ? Object.keys(payload) : [],
-    rawType: typeof rawPayload,
-    rawLength: typeof rawPayload === 'string' ? rawPayload.length : 0,
-  });
-
-  if (typeof rawPayload !== 'string' || !rawPayload.trim()) {
-    return {
-      ok: false,
-      error: {
-        code: 'SCHEMA_VALIDATION_ERROR',
-        message: 'payload must be a non-empty JSON string.',
-        retryHint: 'Pass a JSON string with issueKey, summary, and verdicts array.',
-      },
-    };
-  }
-
-  const stripped = stripMarkdownFences(rawPayload);
-  let parsed;
-  try {
-    parsed = JSON.parse(stripped);
-  } catch (err) {
-    return {
-      ok: false,
-      error: {
-        code: 'INVALID_JSON',
-        message: `Failed to parse JSON payload: ${err.message}`,
-        retryHint: 'Return valid raw JSON with issueKey, summary, and 3-5 verdict items.',
-      },
-    };
-  }
-
-  const issueKey = normalizeIssueKey(parsed?.issueKey ?? payload?.issueKey);
-  if (!issueKey || !Array.isArray(parsed?.verdicts)) {
-    return {
-      ok: false,
-      error: {
-        code: 'SCHEMA_VALIDATION_ERROR',
-        message: 'Parsed payload must include issueKey (string) and verdicts (array).',
-        retryHint: 'Include issueKey and a verdicts array of { itemId, verdict, filePath, snippet, reason }.',
-      },
-    };
-  }
-
-  const savedAudit = {
-    spike: '1.2',
-    issueKey,
-    origin: 'rovo',
-    savedAt: new Date().toISOString(),
-    summary: typeof parsed.summary === 'string' ? parsed.summary : '',
-    verdictCount: parsed.verdicts.length,
-    verdicts: parsed.verdicts,
-  };
-
-  await kvs.set(`spike12-audit:${issueKey}`, savedAudit);
-  console.log('[Spike 1.2] submit-audit persisted to KVS', {
-    issueKey,
-    verdictCount: savedAudit.verdictCount,
-    savedAt: savedAudit.savedAt,
+    action: 'get-staged-diff',
+    timestampIso,
+    diffBytes: agentDiff.diffBytes,
+    storedBytes: stagedDiff.storedBytes ?? null,
+    originalBytes: stagedDiff.originalBytes ?? null,
+    fileCount: agentDiff.files.length,
+    truncated: agentDiff.truncated,
+    omittedFilesCount: agentDiff.omittedFiles.length,
+    omittedFilePaths: agentDiff.omittedFiles.map((f) => f.path),
   });
 
   return {
     ok: true,
-    spike: '1.2',
+    spikeMode,
     issueKey,
-    origin: 'rovo',
-    savedAt: savedAudit.savedAt,
-    verdictCount: savedAudit.verdictCount,
-    remainingItemIds: [],
+    source: agentDiff.source,
+    stagedAt: agentDiff.stagedAt,
+    files: agentDiff.files,
+    diffText: agentDiff.diffText,
+    truncated: agentDiff.truncated,
+    omittedFiles: agentDiff.omittedFiles,
+    diffBytes: agentDiff.diffBytes,
   };
 }
 
 export async function stageDiffAction(payload, fnContext) {
-  logMcpDiagnostics('stage-diff', payload, fnContext);
-
   const issueKey = normalizeIssueKey(payload?.issueKey);
-  const diff = typeof payload?.diffText === 'string'
-    ? payload.diffText
-    : typeof payload?.diff === 'string'
-      ? payload.diff
-      : '';
+  const rawDiff =
+    typeof payload?.diffText === 'string'
+      ? payload.diffText
+      : typeof payload?.diff === 'string'
+        ? payload.diff
+        : '';
+  const timestampIso = new Date().toISOString();
 
-  if (!issueKey || !diff.trim()) {
-    return {
-      ok: false,
-      error: {
-        code: 'SCHEMA_VALIDATION_ERROR',
-        message: 'Both issueKey and non-empty diffText are required.',
-      },
-    };
+  const staged = stageUnifiedDiff({
+    issueKey,
+    diffText: rawDiff,
+    source: 'mcp_ide',
+    stagedBy: payload?.context?.accountId ?? fnContext?.principal?.accountId ?? 'mcp-client',
+    stagedAt: timestampIso,
+  });
+
+  if (!staged.ok) {
+    return staged;
   }
 
-  const stagedAt = new Date().toISOString();
-  const stagedRecord = {
-    diff,
-    source: 'mcp_ide',
-    stagedAt,
-    issueKey,
-    stagedBy: payload?.context?.accountId ?? fnContext?.principal?.accountId ?? 'mcp-client',
-    diffBytes: Buffer.byteLength(diff, 'utf8'),
-  };
+  await safeKvsSet(kvsKeys.diff(issueKey), staged.stagedDiff, { strictSafeTarget: true });
 
-  await kvs.set(`spike13-diff:${issueKey}`, stagedRecord);
-  console.log('[Spike 1.3] stage-diff persisted to KVS', {
+  console.log('[Spike 1.10] action', {
+    spikeMode: 'mcp_stage',
     issueKey,
-    source: stagedRecord.source,
-    stagedAt: stagedRecord.stagedAt,
-    diffBytes: stagedRecord.diffBytes,
+    action: 'stage-diff',
+    timestampIso,
+    originalBytes: staged.stagedDiff.originalBytes,
+    storedBytes: staged.stagedDiff.storedBytes,
+    truncated: staged.stagedDiff.truncated,
+    strippedFiles: staged.stagedDiff.strippedFiles,
+    fileCount: staged.stagedDiff.files.length,
   });
 
   return {
     ok: true,
-    spike: '1.3',
     issueKey,
-    source: stagedRecord.source,
-    stagedAt: stagedRecord.stagedAt,
-    diffBytes: stagedRecord.diffBytes,
+    source: staged.stagedDiff.source,
+    stagedAt: staged.stagedDiff.stagedAt,
+    files: staged.stagedDiff.files,
+    originalBytes: staged.stagedDiff.originalBytes,
+    storedBytes: staged.stagedDiff.storedBytes,
+    truncated: staged.stagedDiff.truncated,
+    strippedFiles: staged.stagedDiff.strippedFiles,
   };
 }
 
-export async function submitIdeVerificationAction(payload, fnContext) {
-  logMcpDiagnostics('submit-verification', payload, fnContext);
-  return {
-    ok: false,
-    stub: true,
-    spike: '1.3',
-    action: 'submit-verification',
-    receivedKeys: payload && typeof payload === 'object' ? Object.keys(payload) : [],
-    message: 'Spike 1.3 diagnostic stub: payload context logged; full validation is Phase 2/3.',
+async function handleAuditBatchSubmission({ origin, actionName, payload }) {
+  const rawPayload = payload?.payload ?? payload?.verdictsJson;
+  const timestampIso = new Date().toISOString();
+
+  // Attempt best-effort issueKey extraction if missing from payload wrapper
+  let fallbackIssueKey = normalizeIssueKey(payload?.issueKey);
+  if (!fallbackIssueKey && typeof rawPayload === 'string') {
+    const match = rawPayload.match(/"issueKey"\s*:\s*"([^"]+)"/i);
+    if (match) {
+      fallbackIssueKey = normalizeIssueKey(match[1]);
+    }
+  }
+
+  if (!fallbackIssueKey) {
+    const hint = buildRetryHint();
+    console.log('[Spike 1.9] action', {
+      spikeMode: 'unknown',
+      issueKey: 'UNKNOWN',
+      action: actionName,
+      timestampIso,
+      callIndex: 0,
+      batchSize: 0,
+      parseOk: false,
+      retryHintReturned: true,
+      errorCode: 'SCHEMA_VALIDATION_ERROR',
+    });
+    return buildErrorResponse(
+      'SCHEMA_VALIDATION_ERROR',
+      'Could not resolve issueKey from audit payload.',
+      hint
+    );
+  }
+
+  const [contract, stagedDiff, spikeConfig] = await Promise.all([
+    kvs.get(kvsKeys.contract(fallbackIssueKey)),
+    kvs.get(kvsKeys.diff(fallbackIssueKey)),
+    kvs.get(spikeConfigKey(fallbackIssueKey)),
+  ]);
+
+  const spikeMode = spikeConfig?.spikeMode || 'none';
+  const prefix = spikeLogPrefix(spikeMode);
+
+  if (!contract || !stagedDiff) {
+    console.log(`${prefix} action`, {
+      spikeMode,
+      issueKey: fallbackIssueKey,
+      action: actionName,
+      timestampIso,
+      callIndex: 0,
+      batchSize: 0,
+      parseOk: false,
+      retryHintReturned: true,
+      errorCode: 'MISSING_PREREQUISITE',
+    });
+    return buildErrorResponse(
+      'MISSING_PREREQUISITE',
+      `Missing SpecContract or StagedDiff in KVS for ${fallbackIssueKey}.`,
+      'Seed Spike 1.9 or Spike 1.10 in the SpecGate Jira panel first.'
+    );
+  }
+
+  const { runId, meta } = await resolveOrCreateAuditRun({
+    issueKey: fallbackIssueKey,
+    origin,
+    contract,
+    stagedDiff,
+    spikeMode,
+  });
+
+  const itemIds = Array.isArray(meta.itemIds)
+    ? meta.itemIds
+    : (contract.items || []).filter((i) => i.enabled !== false).map((i) => i.id);
+
+  const existingSubmissions = await batchGetItemSubmissions(fallbackIssueKey, runId, itemIds);
+  const preBatchRemaining = itemIds.filter((id) => !existingSubmissions.has(id));
+  const callIndex = (meta.callCount || 0) + 1;
+
+  const validation = validateAuditBatchSubmission({
+    rawPayload,
+    origin,
+    contract,
+    stagedDiff,
+    remainingItemIds: preBatchRemaining,
+  });
+
+  if (!validation.ok) {
+    const updatedMeta = {
+      ...meta,
+      callCount: callIndex,
+      updatedAt: timestampIso,
+    };
+    await safeKvsSet(kvsKeys.auditMeta(fallbackIssueKey, runId), updatedMeta);
+
+    console.log(`${prefix} action`, {
+      spikeMode,
+      issueKey: fallbackIssueKey,
+      action: actionName,
+      timestampIso,
+      runId,
+      callIndex,
+      batchSize: 0,
+      parseOk: false,
+      retryHintReturned: Boolean(validation.error?.retryHint),
+      errorCode: validation.error?.code ?? 'UNKNOWN_ERROR',
+      retryHint: validation.error?.retryHint ?? null,
+    });
+    return validation;
+  }
+
+  // Persist each validated submission independently under audit:<issueKey>:<runId>:<itemId>
+  const nowIso = timestampIso;
+  await Promise.all(
+    validation.submissions.map((sub) =>
+      safeKvsSet(kvsKeys.auditItem(fallbackIssueKey, runId, sub.itemId), {
+        ...sub,
+        submittedAt: nowIso,
+        callIndex,
+      })
+    )
+  );
+
+  const updatedMeta = {
+    ...meta,
+    callCount: callIndex,
+    updatedAt: nowIso,
+    summary: validation.summary || meta.summary || '',
   };
+  await Promise.all([
+    safeKvsSet(kvsKeys.auditMeta(fallbackIssueKey, runId), updatedMeta),
+    safeKvsSet(kvsKeys.auditLatest(fallbackIssueKey), { runId, origin }),
+  ]);
+
+  const allSubmissions = await batchGetItemSubmissions(fallbackIssueKey, runId, itemIds);
+  const report = assembleAuditReport({
+    auditId: runId,
+    issueKey: fallbackIssueKey,
+    origin,
+    auditedAt: nowIso,
+    contractVersion: contract.version,
+    diffStagedAt: stagedDiff.stagedAt,
+    summary: updatedMeta.summary,
+    contractItems: contract.items || [],
+    itemIds,
+    submissionsByItemId: allSubmissions,
+    stagedDiff,
+  });
+
+  const batchItems = validation.validatedItems;
+  const satisfiedOrConflict = batchItems.filter(
+    (item) => item.proposedVerdict === 'Satisfied' || item.proposedVerdict === 'Conflict'
+  );
+  const satisfiedOrConflictCount = satisfiedOrConflict.length;
+  const evidenceValidCount = satisfiedOrConflict.filter((item) => item.evidenceValid).length;
+  const evidenceValidRate =
+    satisfiedOrConflictCount > 0
+      ? Number((evidenceValidCount / satisfiedOrConflictCount).toFixed(3))
+      : 1;
+  const downgradedCount = batchItems.filter(
+    (item) => item.proposedVerdict !== item.verdict
+  ).length;
+
+  const agentDiff = formatAgentStagedDiff(stagedDiff);
+  const omittedSet = new Set((agentDiff.omittedFiles || []).map((f) => f.path));
+  const omittedTargetMap = spikeConfig?.omittedTargetItemMap || {};
+
+  const omittedFileVerdicts = batchItems
+    .filter((item) => {
+      const mappedTarget = omittedTargetMap[item.itemId];
+      return (mappedTarget && omittedSet.has(mappedTarget)) || (item.filePath && omittedSet.has(item.filePath));
+    })
+    .map((item) => ({
+      itemId: item.itemId,
+      targetFile: omittedTargetMap[item.itemId] || item.filePath,
+      proposedVerdict: item.proposedVerdict,
+      finalVerdict: item.verdict,
+      flaggedAsDrifted: item.proposedVerdict === 'Drifted',
+    }));
+
+  const metricLog = {
+    spikeMode,
+    issueKey: fallbackIssueKey,
+    action: actionName,
+    timestampIso: nowIso,
+    runId,
+    callIndex,
+    batchSize: batchItems.length,
+    parseOk: true,
+    retryHintReturned: false,
+    satisfiedOrConflictCount,
+    evidenceValidCount,
+    evidenceValidRate,
+    downgradedCount,
+    submittedCount: report.submittedItemIds.length,
+    remainingCount: report.remainingItemIds.length,
+    remainingItemIds: report.remainingItemIds,
+    ...(spikeMode === '1.10' || omittedFileVerdicts.length > 0
+      ? {
+          omittedFileVerdicts,
+          omittedFileDriftedFlagged: omittedFileVerdicts.some((v) => v.flaggedAsDrifted),
+        }
+      : {}),
+  };
+
+  console.log(`${prefix} action`, metricLog);
+
+  return {
+    ok: true,
+    spikeMode,
+    issueKey: fallbackIssueKey,
+    runId,
+    origin,
+    callIndex,
+    submittedItemIds: report.submittedItemIds,
+    remainingItemIds: report.remainingItemIds,
+    counts: report.counts,
+    batchResults: batchItems.map((item) => ({
+      itemId: item.itemId,
+      proposedVerdict: item.proposedVerdict,
+      verdict: item.verdict,
+      lineRange: item.lineRange,
+      evidenceValid: item.evidenceValid,
+      validationError: item.validationError,
+    })),
+  };
+}
+
+export async function submitRovoAuditAction(payload) {
+  return handleAuditBatchSubmission({
+    origin: 'rovo',
+    actionName: 'submit-audit',
+    payload,
+  });
+}
+
+export async function submitIdeVerificationAction(payload) {
+  return handleAuditBatchSubmission({
+    origin: 'ide-self-audit',
+    actionName: 'submit-verification',
+    payload,
+  });
 }
