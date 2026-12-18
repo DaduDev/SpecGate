@@ -86,17 +86,17 @@
 
 ## Phase 2: Pure Core (`src/core/` + `node --test`) — Dec 15–16
 
-- [ ] **2.1 [P0] Implement `src/core/diffParser.mjs` & `diffParser.test.mjs` (Test-First Slice) (`<= 45m`)**
+- [x] **2.1 [P0] Implement `src/core/diffParser.mjs` & `diffParser.test.mjs` (Test-First Slice) (`<= 45m`)** *(Also includes `src/core/kvsGuard.mjs` & `kvsGuard.test.mjs` for Forge KVS key regex, depth, and 180 KiB / 200 KiB UTF-8 byte-budget validation)*
   - **Files:** `specgate-forge/src/core/diffParser.mjs`, `specgate-forge/src/core/__tests__/diffParser.test.mjs`
   - **Spec:** Constitution §3, §5; Spec §2.2, §3.2 (`AC5`–`AC8`), §3.4 (`AC14`)
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/diffParser.test.mjs`
 
-- [ ] **2.2 [P0] Implement `src/core/payloadParser.mjs` & `payloadParser.test.mjs` (`<= 30m`)**
+- [x] **2.2 [P0] Implement `src/core/payloadParser.mjs` & `payloadParser.test.mjs` (`<= 30m`)**
   - **Files:** `specgate-forge/src/core/payloadParser.mjs`, `specgate-forge/src/core/__tests__/payloadParser.test.mjs`
   - **Spec:** Constitution §2, §5; Spec §2.3, §2.5, §3.3 (`AC12`, `AC13`)
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/payloadParser.test.mjs`
 
-- [ ] **2.3 [P0] Implement `src/core/evidenceValidator.mjs` & `evidenceValidator.test.mjs` (`<= 45m`)**
+- [x] **2.3 [P0] Implement `src/core/evidenceValidator.mjs` & `evidenceValidator.test.mjs` (`<= 45m`)**
   - **Files:** `specgate-forge/src/core/evidenceValidator.mjs`, `specgate-forge/src/core/__tests__/evidenceValidator.test.mjs`
   - **Spec:** Constitution §4, §5; Spec §2.3, §3.4 (`AC14`–`AC20`)
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/evidenceValidator.test.mjs`
@@ -111,12 +111,12 @@
   - **Spec:** Constitution §2–§4; Spec §3.2 (`AC6`, `AC7`), §3.6 (`AC25`–`AC27`)
   - **Verification:** Stage a >180 KiB diff containing lockfiles/binaries via `stage-diff` (`diffParser` 180 KiB cap), call `submit-verification` via MCP with fenced JSON, and confirm `kvs.batchGet` assembles per-item `audit:<issueKey>:<runId>:<itemId>` verdicts with `origin: 'ide-self-audit'` and `storedBytes <= 184,320`.
 
-- [ ] **2.4 [P0] Implement `src/core/contractParser.mjs` & `contractParser.test.mjs` (headings, ADR `Consequences`, 15-item cap) (`<= 45m`)**
+- [x] **2.4 [P0] Implement `src/core/contractParser.mjs` & `contractParser.test.mjs` (headings, ADR `Consequences`, 15-item cap) (`<= 45m`)**
   - **Files:** `specgate-forge/src/core/contractParser.mjs`, `specgate-forge/src/core/__tests__/contractParser.test.mjs`
   - **Spec:** Constitution §1, §5; Spec §2.1, §3.1, §3.1.1 (`AC1`–`AC4`)
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/contractParser.test.mjs`
 
-- [ ] **2.5 [P0] Implement `src/core/traceabilityFormatter.mjs`, `src/core/demoScenario.mjs` & unit tests (`<= 45m`)**
+- [x] **2.5 [P0] Implement `src/core/traceabilityFormatter.mjs`, `src/core/demoScenario.mjs` & unit tests (`<= 45m`)**
   - **Files:** `specgate-forge/src/core/traceabilityFormatter.mjs`, `specgate-forge/src/core/demoScenario.mjs`, `specgate-forge/src/core/__tests__/traceabilityFormatter.test.mjs`, `specgate-forge/src/core/__tests__/demoScenario.test.mjs`
   - **Spec:** Constitution §5; Spec §2.4, §3.3 (`AC11`), §3.5 (`AC21`, `AC23`)
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/*.test.mjs; npm run lint`

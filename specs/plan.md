@@ -226,13 +226,15 @@ specgate-forge/
 ├── src/
 │   ├── index.js                       # Thin export entrypoint for Forge resolver & action handlers
 │   ├── core/                          # PURE DOMAIN LOGIC — ZERO @forge/* IMPORTS (.mjs ESM)
-│   │   ├── diffParser.mjs             # Parse unified diffs, strip lockfiles/binary/minified, 180 KiB & 16 KiB caps, added-line index
+│   │   ├── kvsGuard.mjs               # Forge KVS key sanitizer/regex guard, depth <= 31, 180 KiB safe / 200 KiB hard UTF-8 byte budget
+│   │   ├── diffParser.mjs             # Parse unified diffs, strip lockfiles/binary/minified, 180 KiB & 15 KiB caps, added-line index
 │   │   ├── contractParser.mjs         # Deterministic heading/label/ADR extraction, inline overrides, 15-item cap, merge & ID assignment
 │   │   ├── payloadParser.mjs          # Strip markdown fences, JSON.parse, schema validation, retryHint builder
 │   │   ├── evidenceValidator.mjs      # Shared deterministic validator (verdict/category rules, >=12 char / >=6 alnum, case-sensitive line match, backend lineRange, AuditReport assembly)
 │   │   ├── traceabilityFormatter.mjs  # Formatted Jira traceability comment builder + stale state check
 │   │   ├── demoScenario.mjs           # Coherent matched sample contract + diff + audit generator for any issue
 │   │   └── __tests__/
+│   │       ├── kvsGuard.test.mjs
 │   │       ├── diffParser.test.mjs
 │   │       ├── contractParser.test.mjs
 │   │       ├── payloadParser.test.mjs
