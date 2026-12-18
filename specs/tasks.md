@@ -155,7 +155,7 @@
   - **Spec:** Constitution §1, §2, §4; Spec §3.3 (`AC10`–`AC13`), §3.5 (`AC21`), §3.6 (`AC24`–`AC27`)
   - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint; forge deploy -e development --non-interactive`
 
-- [ ] **3.7 [P1] Verify MCP tools (`get-spec-contract`, `stage-diff`, `submit-verification`) end-to-end on Jira Cloud (`<= 45m`)**
+- [x] **3.7 [P1] Verify MCP tools (`get-spec-contract`, `stage-diff`, `submit-verification`) end-to-end on Jira Cloud (`<= 45m`)** *(Verified live via `specgate-mcp` on `KAN-4` & `KAN-999` (`v4.5.0`): `get-spec-contract` built 15 active items from Jira + ADR + PRD, `stage-diff` stripped `package-lock.json` (`source: 'mcp_ide'`), `submit-verification` stripped fences, enforced `origin: 'ide-self-audit'`, computed `L4`/`L8`/`L1`, downgraded hallucinated `filePath` to `Unverified Evidence`, merged multi-batch `run-ide-self-audit-1797613972186-eqh8yc`, returned `INVALID_JSON` + `retryHint`, and rejected `KAN-999` with `MISSING_PREREQUISITE`)*
   - **Files:** `specgate-forge/manifest.yml` (admin toggle verification; no code edits unless bug found)
   - **Spec:** Spec §3.6 (`AC24`–`AC27`)
   - **Verification:** Enable tools in Atlassian Admin > Connected apps; call `get-spec-contract`, `stage-diff`, `submit-verification` via MCP client and verify `forge logs -e development` shows `origin: 'ide-self-audit'`.
