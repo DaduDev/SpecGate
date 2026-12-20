@@ -53,7 +53,7 @@ export async function executeForgeRequest(label, requestFn) {
   }
 }
 
-async function requestJiraWithFallback(label, buildRoute, { allowAppFallback = true } = {}) {
+async function callJiraWithFallback(label, buildRoute, { allowAppFallback = true } = {}) {
   const userRes = await executeForgeRequest(
     `${label}:asUser`,
     () => api.asUser().requestJira(buildRoute())
@@ -74,7 +74,7 @@ async function requestJiraWithFallback(label, buildRoute, { allowAppFallback = t
  */
 export async function fetchJiraIssue(rawIssueKey, options = {}) {
   const issueKey = normalizeIssueKey(rawIssueKey);
-  return requestJiraWithFallback(
+  return callJiraWithFallback(
     `jira-issue(${issueKey})`,
     () => route`/rest/api/3/issue/${issueKey}?fields=summary,description,status,issuetype`,
     options
@@ -88,7 +88,7 @@ export async function fetchJiraIssue(rawIssueKey, options = {}) {
  */
 export async function fetchJiraRemoteLinks(rawIssueKey, options = {}) {
   const issueKey = normalizeIssueKey(rawIssueKey);
-  return requestJiraWithFallback(
+  return callJiraWithFallback(
     `jira-remotelink(${issueKey})`,
     () => route`/rest/api/3/issue/${issueKey}/remotelink`,
     options
@@ -101,6 +101,44 @@ export async function fetchJiraRemoteLinks(rawIssueKey, options = {}) {
 export async function fetchCurrentJiraUser() {
   return executeForgeRequest('jira-myself', () =>
     api.asUser().requestJira(route`/rest/api/3/myself`, {
+      headers: { Accept: 'application/json' },
+    })
+  );
+}
+
+/**
+ * Checks the authenticated user's Jira permissions strictly via api.asUser() (NO asApp() fallback).
+ * Uses existing `read:jira-work` scope via GET /rest/api/3/mypermissions.
+ * @param {{ projectKey?: string | null, permissions?: string[] }} [options]
+ */
+export async function fetchMyJiraPermissions({
+  projectKey = null,
+  permissions = ['ADMINISTER', 'ADMINISTER_PROJECTS'],
+} = {}) {
+  const permList = (Array.isArray(permissions) ? permissions : [])
+    .filter((p) => typeof p === 'string' && /^[A-Z0-9_]+$/.test(p))
+    .join(',');
+  if (!permList) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: 'INVALID_PERMISSIONS_QUERY',
+      message: 'At least one valid Jira permission key is required.',
+      label: 'jira-mypermissions',
+    };
+  }
+
+  const normalizedProject =
+    typeof projectKey === 'string' && /^[A-Z][A-Z0-9_]*$/i.test(projectKey.trim())
+      ? projectKey.trim().toUpperCase()
+      : null;
+
+  const targetRoute = normalizedProject
+    ? route`/rest/api/3/mypermissions?projectKey=${normalizedProject}&permissions=${permList}`
+    : route`/rest/api/3/mypermissions?permissions=${permList}`;
+
+  return executeForgeRequest('jira-mypermissions:asUser', () =>
+    api.asUser().requestJira(targetRoute, {
       headers: { Accept: 'application/json' },
     })
   );

@@ -3,7 +3,10 @@
  * Pure Node/ESM module with zero @forge/* imports.
  */
 
+import { computeAuditOverviewSummary } from './auditOverview.mjs';
 import { normalizeIssueKey } from './kvsGuard.mjs';
+
+export { computeAuditOverviewSummary };
 
 const ORIGIN_LABELS = {
   rovo: 'Rovo Agent (SpecGate Auditor, origin: rovo)',
@@ -99,9 +102,89 @@ function adfBulletList(items) {
 }
 
 /**
+ * Validates Human Sign-Off submission rules (Spec §3.5 AC21, AC22, AC23, AC28).
+ * - Rejects missing audit report (AC22).
+ * - Rejects stale audit report so stale approvals never appear current (AC23).
+ * - Requires non-empty explanatory note when approving with Conflict or Unverified Evidence (AC28).
+ * @param {{ decision: unknown, note?: unknown, auditReport: any, staleStatus?: { auditStale?: boolean, auditReasons?: string[] } | null }} input
+ */
+export function validateSignOffSubmission({ decision, note = '', auditReport, staleStatus = null }) {
+  if (decision !== 'approved' && decision !== 'changes_requested') {
+    return {
+      ok: false,
+      error: {
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: 'decision must be "approved" or "changes_requested".',
+      },
+    };
+  }
+
+  if (!auditReport || !Array.isArray(auditReport.submittedItemIds) || auditReport.submittedItemIds.length === 0) {
+    return {
+      ok: false,
+      error: {
+        code: 'MISSING_PREREQUISITE',
+        message: 'An Audit Report with submitted verdicts is required before Human Sign-Off.',
+      },
+    };
+  }
+
+  if (staleStatus?.auditStale) {
+    const reasons = Array.isArray(staleStatus.auditReasons) && staleStatus.auditReasons.length > 0
+      ? ` ${staleStatus.auditReasons.join(' ')}`
+      : '';
+    return {
+      ok: false,
+      error: {
+        code: 'STALE_AUDIT',
+        message: `Cannot sign off a stale audit.${reasons} Re-run the audit before submitting Human Sign-Off.`,
+      },
+    };
+  }
+
+  const overview = computeAuditOverviewSummary(auditReport, staleStatus);
+  const trimmedNote = typeof note === 'string' ? note.trim() : '';
+
+  if (decision === 'approved' && overview.requiresNoteForApproval && !trimmedNote) {
+    const reasons = [];
+    if (overview.conflicts > 0) {
+      reasons.push(`${overview.conflicts} unresolved Conflict(s)`);
+    }
+    if (overview.unverified > 0) {
+      reasons.push(`${overview.unverified} Unverified Evidence item(s)`);
+    }
+    return {
+      ok: false,
+      error: {
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `An explanatory reviewer note is required when approving with ${reasons.join(' and ')}.`,
+        details: [
+          {
+            path: 'note',
+            message: 'Provide rationale explaining why this approval is acceptable despite unresolved findings.',
+          },
+        ],
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    decision,
+    note: trimmedNote,
+    unresolvedWarningsAtSignOff: {
+      conflicts: overview.conflicts,
+      drifted: overview.drifted,
+      unverified: overview.unverified,
+      confirmationRequired: overview.confirmationRequired,
+    },
+  };
+}
+
+/**
  * Formats a Jira REST v3 traceability comment (both ADF and plain-text summary)
  * for Human Sign-Off write-back (Spec §3.5 AC21, Plan §1.2 U7).
- * @param {{ issueKey: string, signOff: { decision: 'approved' | 'changes_requested', note?: string, signedOffBy: string, signedOffByDisplayName?: string | null, signedOffAt: string }, contract: { version: number, discoveryMode?: string, sources?: Array<{ sourceId: string, title?: string }>, items?: Array<any> }, stagedDiff: { source: string, stagedAt: string, storedBytes?: number, originalBytes?: number, truncated?: boolean, files?: Array<any> }, auditReport: { auditId: string, origin: string, auditedAt: string, counts: Record<string, number>, results?: Array<any> } }} input
+ * @param {{ issueKey: string, signOff: { decision: 'approved' | 'changes_requested', note?: string, signedOffBy: string, signedOffByDisplayName?: string | null, signedOffAt: string, unresolvedWarningsAtSignOff?: any, verificationReceipt?: any }, contract: { version: number, discoveryMode?: string, sources?: Array<{ sourceId: string, title?: string }>, items?: Array<any> }, stagedDiff: { source: string, stagedAt: string, storedBytes?: number, originalBytes?: number, truncated?: boolean, files?: Array<any> }, auditReport: { auditId: string, origin: string, auditedAt: string, contractVersion?: number, diffStagedAt?: string, counts: Record<string, number>, results?: Array<any> } }} input
  */
 export function formatJiraTraceabilityComment(input) {
   const issueKey = normalizeIssueKey(input?.issueKey);
@@ -142,15 +225,24 @@ export function formatJiraTraceabilityComment(input) {
     return `${r.itemId}: ${r.displayStatus || r.verdict}${loc}${reasonPart}`;
   });
 
+  const evaluatedContractVersion = auditReport.contractVersion ?? contract.version;
+  const evaluatedDiffStagedAt = auditReport.diffStagedAt ?? stagedDiff.stagedAt;
+
   const metadataLines = [
     `Decision: ${decisionLabel}`,
     `Reviewer: ${reviewerLabel}`,
     `Signed Off At: ${signOff.signedOffAt}`,
-    `Spec Contract: v${contract.version} (${sourceSummaryText})`,
-    `Staged Diff: source=${stagedDiff.source}, stagedAt=${stagedDiff.stagedAt}, truncated=${truncationText}`,
+    `Spec Contract: v${evaluatedContractVersion} (${sourceSummaryText})`,
+    `Staged Diff: source=${stagedDiff.source}, stagedAt=${evaluatedDiffStagedAt}, truncated=${truncationText}`,
     `Audit Run: ${auditReport.auditId} | Origin: ${originLabel} | Audited At: ${auditReport.auditedAt}`,
     `Verdict Counts: ${countsLine}`,
   ];
+
+  if (signOff.verificationReceipt?.contractSha256 && signOff.verificationReceipt?.diffSha256) {
+    metadataLines.push(
+      `Verification Fingerprint (${signOff.verificationReceipt.validatorVersion || 'specgate-validator-v1'}): contract=${signOff.verificationReceipt.contractSha256.slice(0, 12)}, diff=${signOff.verificationReceipt.diffSha256.slice(0, 12)} (traceability aid, not an immutable ledger)`
+    );
+  }
 
   if (signOff.note && signOff.note.trim()) {
     metadataLines.push(`Reviewer Note: ${signOff.note.trim()}`);

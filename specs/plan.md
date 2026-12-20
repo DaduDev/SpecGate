@@ -231,7 +231,9 @@ specgate-forge/
 │   │   ├── contractParser.mjs         # Deterministic heading/label/ADR extraction, inline overrides, 15-item cap, merge & ID assignment
 │   │   ├── payloadParser.mjs          # Strip markdown fences, JSON.parse, schema validation, retryHint builder
 │   │   ├── evidenceValidator.mjs      # Shared deterministic validator (verdict/category rules, >=12 char / >=6 alnum, case-sensitive line match, backend lineRange, AuditReport assembly)
-│   │   ├── traceabilityFormatter.mjs  # Formatted Jira traceability comment builder + stale state check
+│   │   ├── auditOverview.mjs          # Browser-safe pure overview status calculator (zero Node built-ins; imported by UI Kit & traceabilityFormatter)
+│   │   ├── traceabilityFormatter.mjs  # Formatted Jira traceability comment builder, AC28 sign-off guard & stale state check (re-exports auditOverview)
+│   │   ├── verificationReceipt.mjs    # Canonical JSON SHA-256 verification fingerprint receipt (traceability aid, node:crypto only)
 │   │   ├── demoScenario.mjs           # Coherent matched sample contract + diff + audit generator for any issue
 │   │   └── __tests__/
 │   │       ├── kvsGuard.test.mjs
@@ -240,7 +242,9 @@ specgate-forge/
 │   │       ├── payloadParser.test.mjs
 │   │       ├── evidenceValidator.test.mjs
 │   │       ├── traceabilityFormatter.test.mjs
-│   │       └── demoScenario.test.mjs
+│   │       ├── verificationReceipt.test.mjs
+│   │       ├── demoScenario.test.mjs
+│   │       └── edgeCases.test.mjs
 │   ├── forge/                         # THIN RUNTIME GLUE — Forge APIs, KVS, Resolvers, Actions
 │   │   ├── storage/
 │   │   │   └── kvsStore.js            # @forge/kvs wrapper using direct kvs.get/set/batchGet keys (no BEGINS_WITH queries) & Buffer.byteLength JSON cap check
@@ -258,8 +262,8 @@ specgate-forge/
 │       └── components/
 │           ├── ContractSection.jsx    # Editable contract list, category tags, autoDisabled notice, add/edit/save
 │           ├── DiffSection.jsx        # Manual paste form, staged diff summary, stripped/truncation notice
-│           ├── AuditSection.jsx       # Rovo guard + start-audit-run + rovo.open(), Load Demo Scenario, permanent "Rovo not responding?" hint, verdict table
-│           └── SignOffSection.jsx     # Approved / Changes Requested form, stale banner, traceability comment status
+│           ├── AuditSection.jsx       # Requirement Coverage Matrix, 3-layer Evidence Inspector, Rovo guard, Load Demo Scenario, omitted-file warnings
+│           └── SignOffSection.jsx     # Approved / Changes Requested form, AC28 warning note guard, stale block, Verification Receipt & traceability status
 ```
 
 ---
@@ -270,13 +274,35 @@ All keys are scoped by Jira `issueKey` (normalized uppercase) to prevent cross-i
 
 | Key Pattern | Value Shape | Notes |
 | :--- | :--- | :--- |
-| `contract:<issueKey>` | `SpecContract` | Persisted editable contract (`version` starts at `1`, incremented on save; includes monotonic `nextSeq` so manual `SpecItem.id`s are never reused even if the highest-numbered item is deleted). |
+| `contract:<issueKey>` | `SpecContract` | Persisted editable contract (`version` starts at `1`, incremented on save; includes monotonic `nextSeq` so manual `SpecItem.id`s are never reused even if the highest-numbered item is deleted; optional `discoveryDiagnostics` persists Confluence availability across reloads). |
 | `diff:<issueKey>` | `StagedDiff` | Sanitized unified diff whose full serialized KVS value satisfies `Buffer.byteLength(JSON.stringify(value), 'utf8') <= 184320` (180 KiB) + `files[]`, `strippedFiles[]`, `truncated`, `source`, `stagedAt`. |
 | `audit-active:<issueKey>:<origin>` | `{ runId, contractVersion, diffStagedAt, startedAt }` | Active run pointer per `(issueKey, origin)` (`'rovo' \| 'ide-self-audit' \| 'sample'`). Updated directly via `kvs.set` when starting a fresh run. |
-| `audit-latest:<issueKey>` | `{ runId, origin }` | Points to the most recent audit run (across origins) for UI display and Sign-Off binding. |
+| `audit-latest:<issueKey>` | `{ runId, origin, startedAt }` | **Advisory UI pointer** for the most recent audit run (best-effort display/navigation). No evidence validation or Sign-Off correctness relies on its concurrency guarantee: per-item verdicts live under `audit:<issueKey>:<runId>:<itemId>`, metadata under `audit-meta:<issueKey>:<runId>`, and Sign-Off binds to the exact `auditId`/`contractVersion`/`diffStagedAt` snapshot. (Plain KVS `kvs.transact()` has no CAS conditions, and `keyPolicy: 'FAIL_IF_EXISTS'` TTL locks are unsafe because @forge/kvs TTL deletion is asynchronous up to 48 hours.) |
 | `audit-meta:<issueKey>:<runId>` | `{ auditId, issueKey, origin, contractVersion, diffStagedAt, itemIds, startedAt, updatedAt, summary }` | Immutable-header metadata for one audit run (`runId`), storing the snapshotted `itemIds` list so reads stay drift-free if `contract:<issueKey>` is edited later. |
 | `audit:<issueKey>:<runId>:<itemId>` | `PersistedItemSubmission` | Kept per item because Constitution §2 and Spec AC12 explicitly require parallel-safe batch writes without read-modify-write overwrites. Written independently via `kvs.set` and assembled on read via direct `kvs.batchGet`/`kvs.get` using `audit-meta.itemIds` (zero `BEGINS_WITH` scan). |
 | `signoff:<issueKey>` | `SignOffRecord` | Latest human sign-off (`decision`, `signedOffBy` from `context.accountId`, `auditId`, `contractVersion`, `diffStagedAt`, `jiraCommentId`). |
+| `bb-repo-index` | `BitbucketRepoConnection[]` | Explicitly connected Bitbucket Cloud repositories (authoritative allowlist; events from unconnected repos are rejected). Persists `secretConfigured` boolean and `secretUpdatedAt` only—never raw secrets. |
+| `bb-secret:<wsUuid>:<repoUuid>` | Encrypted `string` *(KVS Secret Store)* | Per-repository webhook HMAC secret stored exclusively via `kvs.setSecret()` / `kvs.getSecret()` / `kvs.deleteSecret()`. Tenant-isolated per installation; deleted on repository disconnect. |
+| `bb-event:<repoUuid>:<eventKey>` | `{ status, issueKey, timestamp, recordedAt }` | Event idempotency record (separate from audit `runId` / `audit-latest`). |
+| `bb-activity:<issueKey>` | `BitbucketActivityState` | Latest Bitbucket push/staging status, provenance, diff summary, and diagnostic message displayed in the Jira Issue Panel. |
+| `bb-unmatched:<repoUuid>:<eventKey>` | `{ eventKey, repositoryUuid, branch, status, candidateKeys, reason, pushTimestamp, recordedAt }` | Unmatched or ambiguous push diagnostic (never staged against an unrelated Jira issue). |
+
+---
+
+## 4.1 V5 Bitbucket Push-Event Proposed Scope & Compatibility Constraint
+
+- **Proposed scope (NOT added to `manifest.yml` on this app ID):** `read:repository:bitbucket` (required for `avi:bitbucket:push:repository` triggers and `GET /2.0/repositories/{workspace}/{repo_slug}/diff/{spec}`).
+- **Approval implication:** Adding `read:repository:bitbucket` to a deployed app triggers a **MAJOR version upgrade** requiring admin re-approval on every installed site.
+- **Verified Forge compatibility constraint:** SpecGate (`app.id: ari:cloud:ecosystem::app/843d231a-f5d4-4ee7-b358-326bf7db3d07`) is deployed with single-site required-app compatibility (`jira.required: true`, `confluence.required: false`), which supports **only Jira and Confluence**. Subscribing to `avi:bitbucket:push:repository` and invoking `api.asApp().requestBitbucket(...)` requires installing onto a **Bitbucket shared team workspace** (`forge install -p bitbucket`), which requires either a separate Bitbucket companion Forge app or **Forge Global Apps (EAP)** (optional-only compatibility — irreversible after deploy). Per V5 §1–§2, `manifest.yml` compatibility and production scopes remain unchanged.
+
+---
+
+## 4.2 V6 Bitbucket Cloud Pipelines Ingestion (Stage 1)
+
+- **Pattern**: Bitbucket Cloud Pipelines (Atlassian-managed CI) computes the cumulative `merge-base..HEAD` feature-branch diff and POSTs a signed JSON payload directly to a **static** Forge Web Trigger (`specgate-bitbucket-pipeline`, `urlFormat: v2`, `response.type: static`).
+- **Platform Impact**: Zero `permissions.external.fetch`, zero dynamic web triggers, zero new OAuth scopes (server-side admin check reuses existing `read:jira-work` via `GET /rest/api/3/mypermissions`), zero Bitbucket compatibility migration, `Runs on Atlassian` preserved.
+- **Security**: Per-repo HMAC-SHA256 secret stored in `@forge/kvs` Secret Store (`kvs.setSecret` / `getSecret` / `deleteSecret`), 5-minute replay window, `crypto.timingSafeEqual` over exact raw body, UUID allowlist check before diff staging, 4 MiB ingress cap below Forge's 5 MB invocation ceiling.
+- **Stage 2 (Pending)**: Automatic Rovo invocation through Jira Automation is intentionally deferred until Stage 1 passes live Bitbucket Cloud testing.
 
 ---
 

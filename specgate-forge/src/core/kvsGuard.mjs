@@ -335,4 +335,52 @@ export const kvsKeys = {
   signOff(issueKey) {
     return `signoff:${sanitizeKvsKeySegment(normalizeIssueKey(issueKey), 100)}`;
   },
+
+  /**
+   * Authoritative allowlist of explicitly connected Bitbucket Cloud repositories.
+   * @returns {string}
+   */
+  bitbucketRepoIndex() {
+    return 'bb-repo-index';
+  },
+
+  /**
+   * Event idempotency key (strictly separate from audit runId / audit-latest).
+   * @param {string} repoUuid
+   * @param {string} eventKey
+   * @returns {string}
+   */
+  bitbucketEvent(repoUuid, eventKey) {
+    return `bb-event:${sanitizeKvsKeySegment(repoUuid, 80)}:${sanitizeKvsKeySegment(eventKey, 160)}`;
+  },
+
+  /**
+   * Per-issue Bitbucket push/staging activity state for the Jira Issue Panel.
+   * @param {string} issueKey
+   * @returns {string}
+   */
+  bitbucketActivity(issueKey) {
+    return `bb-activity:${sanitizeKvsKeySegment(normalizeIssueKey(issueKey), 100)}`;
+  },
+
+  /**
+   * Diagnostic record for unmatched or ambiguous Bitbucket pushes.
+   * @param {string} repoUuid
+   * @param {string} eventKey
+   * @returns {string}
+   */
+  bitbucketUnmatched(repoUuid, eventKey) {
+    return `bb-unmatched:${sanitizeKvsKeySegment(repoUuid, 80)}:${sanitizeKvsKeySegment(eventKey, 160)}`;
+  },
+
+  /**
+   * Encrypted KVS Secret Store key for a repository's webhook HMAC secret.
+   * Stored exclusively via kvs.setSecret() / getSecret() / deleteSecret().
+   * @param {string} workspaceUuid
+   * @param {string} repoUuid
+   * @returns {string}
+   */
+  bitbucketRepoSecret(workspaceUuid, repoUuid) {
+    return `bb-secret:${sanitizeKvsKeySegment(String(workspaceUuid || '').toLowerCase(), 60)}:${sanitizeKvsKeySegment(String(repoUuid || '').toLowerCase(), 60)}`;
+  },
 };

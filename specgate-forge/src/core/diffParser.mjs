@@ -593,7 +593,7 @@ export function toStagedFileSummaries(files) {
  * - Parses unified diff
  * - Strips lockfiles, binary file blocks, and minified/single-line bloat hunks
  * - Caps sanitized diffText (and full StagedDiff payload) within 180 KiB (184,320 UTF-8 bytes)
- * @param {{ issueKey: string, diffText: string, source?: 'manual_paste' | 'demo_scenario' | 'mcp_ide', stagedBy?: string | null, stagedAt?: string, maxStorageBytes?: number }} input
+ * @param {{ issueKey: string, diffText: string, source?: 'manual_paste' | 'demo_scenario' | 'mcp_ide' | 'bitbucket_push' | 'bitbucket_pipeline', stagedBy?: string | null, stagedAt?: string, maxStorageBytes?: number, bitbucketProvenance?: any | null }} input
  */
 export function stageUnifiedDiff(input) {
   const issueKey = normalizeIssueKey(input?.issueKey);
@@ -640,6 +640,12 @@ export function stageUnifiedDiff(input) {
   const source = input?.source ?? 'manual_paste';
   const stagedAt = input?.stagedAt ?? new Date().toISOString();
   const stagedBy = input?.stagedBy ?? null;
+  const bitbucketProvenance =
+    (source === 'bitbucket_push' || source === 'bitbucket_pipeline') &&
+    input?.bitbucketProvenance &&
+    typeof input.bitbucketProvenance === 'object'
+      ? input.bitbucketProvenance
+      : null;
 
   const buildRecord = (capped) => ({
     issueKey,
@@ -653,6 +659,7 @@ export function stageUnifiedDiff(input) {
     truncated: capped.truncated,
     strippedFiles,
     omittedFiles: capped.omittedFiles,
+    ...(bitbucketProvenance ? { bitbucketProvenance } : {}),
   });
 
   // Start with a conservative diffText budget and tighten if JSON escaping or omittedFiles metadata pushes the serialized JSON over targetJsonBytes.

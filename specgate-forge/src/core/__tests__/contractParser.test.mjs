@@ -12,6 +12,7 @@ import {
   parseConfluenceStorageXhtml,
   parseJiraIssue,
   parseJiraRemoteLinks,
+  resolveContractConfluenceDiagnostics,
   saveContractVersion,
   updateContractItem,
 } from '../contractParser.mjs';
@@ -286,4 +287,67 @@ test('CP-06 & CP-07: deduplicates across sources and enforces monotonic nextSeq 
   const saved = saveContractVersion(afterUpdate);
   assert.equal(saved.version, 2);
   assert.equal(saved.nextSeq, 5);
+});
+
+test('CP-08: persists discoveryDiagnostics across saves, never infers unavailability from explicit_only, and builds Jira browse URL', () => {
+  const unavailableContract = extractSpecContract({
+    issueKey: 'KAN-4',
+    jiraIssue: {
+      key: 'KAN-4',
+      self: 'https://example.atlassian.net/rest/api/3/issue/10004',
+      fields: { summary: 'Auth hardening', description: 'Require 15m TTL.' },
+    },
+    discoveryMode: 'explicit_only',
+    discoveryDiagnostics: {
+      confluenceAvailable: false,
+      confluenceStatus: 404,
+      confluenceBanner: 'Confluence is not provisioned on this site.',
+      twgAvailable: false,
+      cqlExecuted: true,
+      cqlHitCount: 0,
+      explicitLinkCount: 0,
+      checkedAt: '2026-12-19T10:00:00.000Z',
+    },
+  });
+
+  assert.equal(unavailableContract.sources[0].url, 'https://example.atlassian.net/browse/KAN-4');
+
+  // Survives manual edits and saveContractVersion
+  const edited = saveContractVersion(
+    addManualContractItem(unavailableContract, {
+      category: 'constraint',
+      description: 'Keep Jira-only mode working after reload.',
+    })
+  );
+  const diagAfterSave = resolveContractConfluenceDiagnostics(edited);
+  assert.equal(diagAfterSave.confluenceAvailable, false);
+  assert.equal(diagAfterSave.jiraOnlyFallback, true);
+  assert.equal(diagAfterSave.confluenceBanner, 'Confluence is not provisioned on this site.');
+
+  // explicit_only with available Confluence (0 matching pages) MUST NOT show unavailable banner
+  const emptyCqlContract = extractSpecContract({
+    issueKey: 'KAN-5',
+    jiraIssue: { key: 'KAN-5', fields: { summary: 'Minor UI fix', description: 'Update label.' } },
+    discoveryMode: 'explicit_only',
+    discoveryDiagnostics: {
+      confluenceAvailable: true,
+      confluenceStatus: null,
+      confluenceBanner: null,
+      twgAvailable: true,
+      cqlExecuted: true,
+      cqlHitCount: 0,
+      explicitLinkCount: 0,
+      checkedAt: '2026-12-19T10:00:00.000Z',
+    },
+  });
+  const emptyCqlDiag = resolveContractConfluenceDiagnostics(emptyCqlContract);
+  assert.equal(emptyCqlDiag.confluenceAvailable, true);
+  assert.equal(emptyCqlDiag.jiraOnlyFallback, false);
+  assert.equal(emptyCqlDiag.confluenceBanner, null);
+
+  // Legacy contract with no discoveryDiagnostics and explicit_only MUST NOT falsely warn
+  const legacyContract = { issueKey: 'KAN-6', version: 1, discoveryMode: 'explicit_only', items: [] };
+  const legacyDiag = resolveContractConfluenceDiagnostics(legacyContract);
+  assert.equal(legacyDiag.confluenceAvailable, true);
+  assert.equal(legacyDiag.confluenceBanner, null);
 });

@@ -111,6 +111,38 @@ modules:
           type: string
           required: true
 
+  webtrigger:
+    - key: specgate-bitbucket-pipeline
+      function: bb-pipeline-ingest
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 202
+            contentType: application/json
+            body: '{"accepted":true}'
+          - key: unauthorized
+            statusCode: 401
+            contentType: application/json
+            body: '{"accepted":false}'
+          - key: invalid
+            statusCode: 400
+            contentType: application/json
+            body: '{"accepted":false}'
+          - key: too-large
+            statusCode: 413
+            contentType: application/json
+            body: '{"accepted":false}'
+          - key: conflict
+            statusCode: 409
+            contentType: application/json
+            body: '{"accepted":false}'
+          - key: failed
+            statusCode: 500
+            contentType: application/json
+            body: '{"accepted":false}'
+
   function:
     - key: panel-resolver
       handler: index.handler
@@ -124,6 +156,8 @@ modules:
       handler: index.submitRovoAuditAction
     - key: action-submit-verify
       handler: index.submitIdeVerificationAction
+    - key: bb-pipeline-ingest
+      handler: index.bitbucketPipelineIngest
 
 resources:
   - key: main

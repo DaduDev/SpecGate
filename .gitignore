@@ -1,0 +1,29 @@
+# Dependencies and build output
+**/node_modules/
+**/dist/
+
+# Atlassian Forge local files
+**/.forge/
+
+# Python generated files
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/

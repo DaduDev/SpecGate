@@ -1,0 +1,25 @@
+# SpecGate Stage 1 — Bitbucket Cloud Pipelines configuration
+#
+# Runs automatically on pushes to `feature/*` branches only.
+# Computes the cumulative merge-base..HEAD Git diff and submits an HMAC-SHA256
+# signed JSON payload to SpecGate's static Forge Web Trigger (v2).
+#
+# Required Bitbucket Repository Variables (Settings -> Pipelines -> Repository variables):
+#   - SPECGATE_WEBTRIGGER_URL     (Secured) — static Forge webtrigger URL (development)
+#   - SPECGATE_WEBTRIGGER_SECRET  (Secured) — 32-byte random hex secret matching SpecGate
+#   - SPECGATE_BASE_BRANCH        (Optional) — target base branch (set to `master` for this repo)
+#
+# Never commit real webtrigger URLs or secrets to this repository.
+
+clone:
+  depth: full
+
+pipelines:
+  branches:
+    'feature/*':
+      - step:
+          name: SpecGate Diff Ingestion
+          image: python:3.12-slim
+          script:
+            - apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+            - python3 scripts/specgate-bitbucket-pipeline.py

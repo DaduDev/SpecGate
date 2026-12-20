@@ -6,6 +6,7 @@
 import {
   extractSpecContract,
   parseJiraRemoteLinks,
+  resolveContractConfluenceDiagnostics,
   saveContractVersion,
 } from '../../core/contractParser.mjs';
 import { buildDemoScenario } from '../../core/demoScenario.mjs';
@@ -19,7 +20,9 @@ import { buildRetryHint } from '../../core/payloadParser.mjs';
 import {
   detectStaleState,
   formatJiraTraceabilityComment,
+  validateSignOffSubmission,
 } from '../../core/traceabilityFormatter.mjs';
+import { buildVerificationReceipt } from '../../core/verificationReceipt.mjs';
 import * as defaultConfluenceClient from '../clients/confluenceClient.js';
 import * as defaultJiraClient from '../clients/jiraClient.js';
 import * as defaultTwgClient from '../clients/twgClient.js';
@@ -81,6 +84,88 @@ export function createAuditService(deps = {}) {
   const confluenceClient = deps.confluenceClient || defaultConfluenceClient;
   const twgClient = deps.twgClient || defaultTwgClient;
 
+  function isCandidateRunNewerOrEqual(candidateStartedAt, candidateRunId, currentStartedAt, currentRunId) {
+    const candidateMs = Date.parse(candidateStartedAt || '');
+    const currentMs = Date.parse(currentStartedAt || '');
+    if (Number.isFinite(candidateMs) && Number.isFinite(currentMs)) {
+      if (candidateMs !== currentMs) {
+        return candidateMs > currentMs;
+      }
+      // Deterministic tie-breaker when two runs share the exact same millisecond timestamp.
+      return String(candidateRunId || '').localeCompare(String(currentRunId || '')) >= 0;
+    }
+    return false;
+  }
+
+  /**
+   * Best-effort advisory pointer promotion for audit-latest:<issueKey>.
+   * audit-latest is an ADVISORY UI display pointer only—no evidence validation or sign-off
+   * decision relies on its concurrency guarantee (verdicts live under immutable-scoped keys
+   * audit:<issueKey>:<runId>:<itemId>, metadata under audit-meta:<issueKey>:<runId>, and
+   * submitHumanSignOff validates against the exact loaded auditId/contractVersion/diffStagedAt).
+   *
+   * Why no FAIL_IF_EXISTS + TTL lock key or kvs.transact() CAS:
+   * - Plain KVS kvs.transact() supports only unconditional set/delete with TTL (no check/conditions).
+   * - Official @forge/kvs docs state expired TTL data deletion is asynchronous (up to 48 hours),
+   *   so a crashed invocation holding a FAIL_IF_EXISTS TTL lock can block callers for up to 48h,
+   *   and deleting a stale lock without atomic delete-if-owner introduces a TOCTOU race.
+   */
+  async function maybePromoteLatestRun(issueKey, runId, origin, meta) {
+    const candidateStartedAt = meta?.startedAt || '';
+    const candidateRef = { runId, origin, startedAt: candidateStartedAt };
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const currentLatest = await kvsStore.getLatestRun(issueKey);
+      if (!currentLatest?.runId || currentLatest.runId === runId) {
+        await kvsStore.setLatestRun(issueKey, candidateRef);
+      } else {
+        let currentStartedAt = currentLatest.startedAt || null;
+        if (!currentStartedAt) {
+          const latestMeta = await kvsStore.getAuditMeta(issueKey, currentLatest.runId);
+          if (!latestMeta) {
+            await kvsStore.setLatestRun(issueKey, candidateRef);
+          } else {
+            currentStartedAt = latestMeta.startedAt || null;
+          }
+        }
+        if (currentStartedAt !== null) {
+          if (
+            isCandidateRunNewerOrEqual(
+              candidateStartedAt,
+              runId,
+              currentStartedAt,
+              currentLatest.runId
+            )
+          ) {
+            await kvsStore.setLatestRun(issueKey, candidateRef);
+          } else {
+            return;
+          }
+        }
+      }
+
+      // Read-after-write convergence check: if a strictly newer run landed concurrently, keep it.
+      const verifyLatest = await kvsStore.getLatestRun(issueKey);
+      if (!verifyLatest?.runId || verifyLatest.runId === runId) {
+        return;
+      }
+      const verifyStartedAt =
+        verifyLatest.startedAt ||
+        (await kvsStore.getAuditMeta(issueKey, verifyLatest.runId))?.startedAt ||
+        '';
+      if (
+        !isCandidateRunNewerOrEqual(
+          candidateStartedAt,
+          runId,
+          verifyStartedAt,
+          verifyLatest.runId
+        )
+      ) {
+        return;
+      }
+    }
+  }
+
   async function allocateAuditRun({ issueKey, origin, contract, stagedDiff }) {
     const nowIso = new Date().toISOString();
     const runId = generateRunId(origin);
@@ -107,10 +192,11 @@ export function createAuditService(deps = {}) {
       summary: '',
     };
 
+    // Persist audit-meta BEFORE updating pointers so concurrent readers never observe dangling runIds.
+    await kvsStore.setAuditMeta(issueKey, runId, meta);
     await Promise.all([
       kvsStore.setActiveRun(issueKey, origin, activePointer),
-      kvsStore.setLatestRun(issueKey, { runId, origin }),
-      kvsStore.setAuditMeta(issueKey, runId, meta),
+      maybePromoteLatestRun(issueKey, runId, origin, meta),
     ]);
 
     return { runId, meta };
@@ -126,7 +212,16 @@ export function createAuditService(deps = {}) {
   }) {
     if (requestedRunId && !forceNewRun) {
       const existingMeta = await kvsStore.getAuditMeta(issueKey, requestedRunId);
-      if (existingMeta && existingMeta.origin === origin) {
+      if (existingMeta) {
+        if (existingMeta.origin !== origin) {
+          return {
+            error: errorResponse(
+              'RUN_ORIGIN_MISMATCH',
+              `Audit run "${requestedRunId}" belongs to origin "${existingMeta.origin}", not "${origin}".`,
+              'Start a new run for this channel or omit runId.'
+            ),
+          };
+        }
         return { runId: requestedRunId, meta: existingMeta };
       }
     }
@@ -139,7 +234,7 @@ export function createAuditService(deps = {}) {
         active.diffStagedAt === stagedDiff.stagedAt
       ) {
         const meta = await kvsStore.getAuditMeta(issueKey, active.runId);
-        if (meta) {
+        if (meta && meta.origin === origin) {
           return { runId: active.runId, meta };
         }
       }
@@ -215,7 +310,11 @@ export function createAuditService(deps = {}) {
     const confluencePages = [];
     const seenPageIds = new Set();
     let confluenceAvailable = true;
+    let confluenceStatus = null;
     let confluenceBanner = null;
+    let twgAvailable = null;
+    let cqlExecuted = false;
+    let cqlHitCount = 0;
 
     // P0: Fetch explicitly linked Confluence pages in storage format.
     for (const link of explicitLinks) {
@@ -230,6 +329,7 @@ export function createAuditService(deps = {}) {
         });
       } else if (pageRes.confluenceAvailable === false) {
         confluenceAvailable = false;
+        confluenceStatus = pageRes.status ?? null;
         confluenceBanner =
           pageRes.message ||
           'Confluence context could not be loaded (Jira-only fallback active).';
@@ -246,6 +346,7 @@ export function createAuditService(deps = {}) {
         cloudId,
         excludePageIds: seenPageIds,
       });
+      twgAvailable = Boolean(twgRes.twgAvailable);
 
       if (twgRes.twgAvailable && twgRes.pageIds.length > 0) {
         let twgLoaded = 0;
@@ -262,6 +363,7 @@ export function createAuditService(deps = {}) {
             twgLoaded += 1;
           } else if (pageRes.confluenceAvailable === false) {
             confluenceAvailable = false;
+            confluenceStatus = pageRes.status ?? null;
             confluenceBanner =
               pageRes.message ||
               'Confluence context could not be loaded (Jira-only fallback active).';
@@ -275,6 +377,7 @@ export function createAuditService(deps = {}) {
 
       // P1: Automatic fallback to Confluence CQL if TWG unavailable or returned no Confluence pages.
       if (confluenceAvailable && discoveryMode !== 'teamwork_graph') {
+        cqlExecuted = true;
         const cqlRes = await confluenceClient.searchConfluencePagesFallback({
           issueKey,
           summary: jiraIssue.fields?.summary || '',
@@ -285,10 +388,12 @@ export function createAuditService(deps = {}) {
 
         if (!cqlRes.ok && cqlRes.confluenceAvailable === false) {
           confluenceAvailable = false;
+          confluenceStatus = cqlRes.status ?? null;
           confluenceBanner =
             cqlRes.message ||
             'Confluence is unavailable or not installed on this site (Jira-only fallback active).';
         } else if (cqlRes.ok && cqlRes.pageIds.length > 0) {
+          cqlHitCount = cqlRes.pageIds.length;
           let cqlLoaded = 0;
           for (const pageId of cqlRes.pageIds) {
             seenPageIds.add(pageId);
@@ -301,6 +406,13 @@ export function createAuditService(deps = {}) {
                 sourceType: 'confluence_cql',
               });
               cqlLoaded += 1;
+            } else if (pageRes.confluenceAvailable === false) {
+              confluenceAvailable = false;
+              confluenceStatus = pageRes.status ?? null;
+              confluenceBanner =
+                pageRes.message ||
+                'Confluence context could not be loaded (Jira-only fallback active).';
+              break;
             }
           }
           if (cqlLoaded > 0) {
@@ -310,11 +422,23 @@ export function createAuditService(deps = {}) {
       }
     }
 
+    const discoveryDiagnostics = {
+      confluenceAvailable,
+      confluenceStatus,
+      confluenceBanner,
+      twgAvailable,
+      cqlExecuted,
+      cqlHitCount,
+      explicitLinkCount: explicitLinks.length,
+      checkedAt: new Date().toISOString(),
+    };
+
     const extracted = extractSpecContract({
       issueKey,
       jiraIssue,
       confluencePages,
       discoveryMode,
+      discoveryDiagnostics,
       version: existingContract ? existingContract.version + 1 : 1,
     });
 
@@ -347,12 +471,13 @@ export function createAuditService(deps = {}) {
 
     const existing = await kvsStore.getContract(issueKey);
     if (existing) {
+      const diag = resolveContractConfluenceDiagnostics(existing);
       return {
         ok: true,
         contract: existing,
-        confluenceAvailable: true,
-        jiraOnlyFallback: false,
-        confluenceBanner: null,
+        confluenceAvailable: diag.confluenceAvailable,
+        jiraOnlyFallback: diag.jiraOnlyFallback,
+        confluenceBanner: diag.confluenceBanner,
       };
     }
 
@@ -527,7 +652,7 @@ export function createAuditService(deps = {}) {
     const requestedRunId = extractRawField(rawPayload, 'runId');
     const forceNewRun = extractRawField(rawPayload, 'newRun') === true;
 
-    const { runId, meta } = await resolveActiveOrNewRun({
+    const resolvedRun = await resolveActiveOrNewRun({
       issueKey,
       origin,
       contract,
@@ -535,6 +660,12 @@ export function createAuditService(deps = {}) {
       requestedRunId,
       forceNewRun,
     });
+
+    if (resolvedRun.error) {
+      return resolvedRun.error;
+    }
+
+    const { runId, meta } = resolvedRun;
 
     const itemIds = Array.isArray(meta.itemIds)
       ? meta.itemIds
@@ -555,9 +686,16 @@ export function createAuditService(deps = {}) {
       return validation;
     }
 
+    // Deduplicate repeated itemIds inside the same batch (last entry wins) before persisting.
+    const dedupedByItemId = new Map();
+    for (const sub of validation.submissions) {
+      dedupedByItemId.set(sub.itemId, sub);
+    }
+    const submissionsToPersist = Array.from(dedupedByItemId.values());
+
     const nowIso = new Date().toISOString();
-    await Promise.all(
-      validation.submissions.map((sub) =>
+    const writeResults = await Promise.allSettled(
+      submissionsToPersist.map((sub) =>
         kvsStore.setAuditItem(issueKey, runId, sub.itemId, {
           ...sub,
           submittedAt: nowIso,
@@ -565,16 +703,37 @@ export function createAuditService(deps = {}) {
       )
     );
 
+    const writtenItemIds = [];
+    const failedItemIds = [];
+    for (let i = 0; i < writeResults.length; i += 1) {
+      if (writeResults[i].status === 'fulfilled') {
+        writtenItemIds.push(submissionsToPersist[i].itemId);
+      } else {
+        failedItemIds.push(submissionsToPersist[i].itemId);
+      }
+    }
+
     const updatedMeta = {
       ...meta,
       updatedAt: nowIso,
-      summary: validation.summary || meta.summary || '',
+      // Do not overwrite audit-meta.summary with a failing batch's summary (e.g. "All items passed").
+      summary: failedItemIds.length === 0 ? (validation.summary || meta.summary || '') : (meta.summary || ''),
     };
 
-    await Promise.all([
-      kvsStore.setAuditMeta(issueKey, runId, updatedMeta),
-      kvsStore.setLatestRun(issueKey, { runId, origin }),
-    ]);
+    if (writtenItemIds.length > 0) {
+      await kvsStore.setAuditMeta(issueKey, runId, updatedMeta);
+      // Guard: never allow an older run to overwrite audit-latest if a newer run already started.
+      await maybePromoteLatestRun(issueKey, runId, origin, updatedMeta);
+    }
+
+    if (failedItemIds.length > 0) {
+      return errorResponse(
+        'STORAGE_WRITE_ERROR',
+        `Partial batch write failure: persisted [${writtenItemIds.join(', ') || 'none'}], failed [${failedItemIds.join(', ')}].`,
+        `Retry submitting failed items [${failedItemIds.join(', ')}] targeting runId "${runId}".`,
+        failedItemIds.map((itemId) => ({ path: `verdicts.${itemId}`, message: 'KVS write failed.' }))
+      );
+    }
 
     const allSubmissions = await kvsStore.batchGetAuditItems(issueKey, runId, itemIds);
     const report = assembleAuditReport({
@@ -582,8 +741,8 @@ export function createAuditService(deps = {}) {
       issueKey,
       origin,
       auditedAt: nowIso,
-      contractVersion: contract.version,
-      diffStagedAt: stagedDiff.stagedAt,
+      contractVersion: meta.contractVersion ?? contract.version,
+      diffStagedAt: meta.diffStagedAt ?? stagedDiff.stagedAt,
       summary: updatedMeta.summary,
       contractItems: contract.items || [],
       itemIds,
@@ -616,13 +775,6 @@ export function createAuditService(deps = {}) {
     await Promise.all([
       kvsStore.setContract(issueKey, scenario.contract),
       kvsStore.setStagedDiff(issueKey, scenario.stagedDiff),
-      kvsStore.setActiveRun(issueKey, 'sample', {
-        runId,
-        contractVersion: scenario.contract.version,
-        diffStagedAt: scenario.stagedDiff.stagedAt,
-        startedAt: nowIso,
-      }),
-      kvsStore.setLatestRun(issueKey, { runId, origin: 'sample' }),
       kvsStore.setAuditMeta(issueKey, runId, {
         auditId: runId,
         issueKey,
@@ -640,6 +792,15 @@ export function createAuditService(deps = {}) {
           submittedAt: nowIso,
         })
       ),
+    ]);
+    await Promise.all([
+      kvsStore.setActiveRun(issueKey, 'sample', {
+        runId,
+        contractVersion: scenario.contract.version,
+        diffStagedAt: scenario.stagedDiff.stagedAt,
+        startedAt: nowIso,
+      }),
+      kvsStore.setLatestRun(issueKey, { runId, origin: 'sample', startedAt: nowIso }),
     ]);
 
     return {
@@ -687,29 +848,49 @@ export function createAuditService(deps = {}) {
     }
 
     const auditReport = await assembleLatestAuditReport(issueKey, contract, stagedDiff);
-    if (!auditReport || auditReport.submittedItemIds.length === 0) {
-      return errorResponse(
-        'MISSING_PREREQUISITE',
-        'An Audit Report with submitted verdicts is required before Human Sign-Off.'
-      );
+    const staleStatus = detectStaleState({ contract, stagedDiff, auditReport, signOff: null });
+
+    const validation = validateSignOffSubmission({
+      decision,
+      note,
+      auditReport,
+      staleStatus,
+    });
+    if (!validation.ok) {
+      return validation;
     }
 
     const myselfRes = await jiraClient.fetchCurrentJiraUser();
     const signedOffByDisplayName = myselfRes.ok ? myselfRes.data?.displayName ?? null : null;
     const signedOffAt = new Date().toISOString();
 
+    const verificationReceipt = buildVerificationReceipt({
+      contract,
+      stagedDiff,
+      auditReport,
+      signOff: {
+        decision: validation.decision,
+        signedOffBy: accountId.trim(),
+        signedOffByDisplayName,
+        signedOffAt,
+        jiraCommentId: null,
+      },
+    });
+
     const signOffDraft = {
       issueKey,
-      decision,
-      note: typeof note === 'string' ? note.trim() : '',
+      decision: validation.decision,
+      note: validation.note,
       signedOffBy: accountId.trim(),
       signedOffByDisplayName,
       signedOffAt,
       auditId: auditReport.auditId,
       auditOrigin: auditReport.origin,
-      contractVersion: contract.version,
-      diffStagedAt: stagedDiff.stagedAt,
+      contractVersion: auditReport.contractVersion,
+      diffStagedAt: auditReport.diffStagedAt,
       jiraCommentId: null,
+      unresolvedWarningsAtSignOff: validation.unresolvedWarningsAtSignOff,
+      verificationReceipt,
     };
 
     const formatted = formatJiraTraceabilityComment({
@@ -728,9 +909,19 @@ export function createAuditService(deps = {}) {
       );
     }
 
+    const jiraCommentId = String(commentRes.data.id);
+    const finalizedReceipt = {
+      ...verificationReceipt,
+      signOff: {
+        ...verificationReceipt.signOff,
+        jiraCommentId,
+      },
+    };
+
     const signOffRecord = {
       ...signOffDraft,
-      jiraCommentId: String(commentRes.data.id),
+      jiraCommentId,
+      verificationReceipt: finalizedReceipt,
     };
 
     await kvsStore.setSignOff(issueKey, signOffRecord);
@@ -748,10 +939,12 @@ export function createAuditService(deps = {}) {
       return errorResponse('SCHEMA_VALIDATION_ERROR', 'Valid issueKey is required.');
     }
 
-    let [contract, stagedDiff, signOff] = await Promise.all([
+    let [contract, stagedDiff, signOff, bitbucketRepos, bitbucketActivity] = await Promise.all([
       kvsStore.getContract(issueKey),
       kvsStore.getStagedDiff(issueKey),
       kvsStore.getSignOff(issueKey),
+      typeof kvsStore.getBitbucketRepos === 'function' ? kvsStore.getBitbucketRepos() : Promise.resolve([]),
+      typeof kvsStore.getBitbucketActivity === 'function' ? kvsStore.getBitbucketActivity(issueKey) : Promise.resolve(null),
     ]);
 
     let confluenceBanner = null;
@@ -766,6 +959,10 @@ export function createAuditService(deps = {}) {
       } else {
         confluenceBanner = built.error?.message || 'Unable to auto-build contract from Jira.';
       }
+    } else if (contract) {
+      const diag = resolveContractConfluenceDiagnostics(contract);
+      confluenceAvailable = diag.confluenceAvailable;
+      confluenceBanner = diag.confluenceBanner;
     }
 
     const auditReport = await assembleLatestAuditReport(issueKey, contract, stagedDiff);
@@ -776,6 +973,10 @@ export function createAuditService(deps = {}) {
       auditReport,
       signOff,
     });
+    const verificationReceipt =
+      contract && stagedDiff && auditReport && !staleStatus.auditStale
+        ? buildVerificationReceipt({ contract, stagedDiff, auditReport, signOff })
+        : null;
 
     return {
       ok: true,
@@ -787,8 +988,27 @@ export function createAuditService(deps = {}) {
       auditReport,
       signOff,
       staleStatus,
+      verificationReceipt,
       confluenceAvailable,
       confluenceBanner,
+      bitbucketRepos: Array.isArray(bitbucketRepos)
+        ? bitbucketRepos
+            .filter((repo) => repo && typeof repo === 'object')
+            .map((repo) => ({
+              workspaceUuid: repo.workspaceUuid,
+              workspaceSlug: repo.workspaceSlug ?? null,
+              repositoryUuid: repo.repositoryUuid,
+              repositorySlug: repo.repositorySlug,
+              displayName: repo.displayName,
+              url: repo.url ?? null,
+              status: repo.status,
+              connectedAt: repo.connectedAt,
+              connectedBy: repo.connectedBy ?? null,
+              secretConfigured: Boolean(repo.secretConfigured),
+              secretUpdatedAt: repo.secretUpdatedAt ?? null,
+            }))
+        : [],
+      bitbucketActivity: bitbucketActivity ?? null,
     };
   }
 

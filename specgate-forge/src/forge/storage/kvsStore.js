@@ -6,7 +6,7 @@
 
 import { kvs } from '@forge/kvs';
 
-import { assertKvsWriteSafe, kvsKeys, normalizeIssueKey } from '../../core/kvsGuard.mjs';
+import { assertKvsWriteSafe, kvsKeys, normalizeIssueKey, validateKvsKey } from '../../core/kvsGuard.mjs';
 
 const BATCH_GET_CHUNK_SIZE = 25;
 
@@ -125,4 +125,87 @@ export async function getSignOff(issueKey) {
 
 export async function setSignOff(issueKey, signOffRecord) {
   return safeKvsSet(kvsKeys.signOff(issueKey), signOffRecord);
+}
+
+export async function getBitbucketRepos() {
+  const val = await kvs.get(kvsKeys.bitbucketRepoIndex());
+  return Array.isArray(val) ? val : [];
+}
+
+export async function setBitbucketRepos(repos) {
+  return safeKvsSet(kvsKeys.bitbucketRepoIndex(), Array.isArray(repos) ? repos : []);
+}
+
+export async function getBitbucketEvent(repoUuid, eventKey) {
+  return (await kvs.get(kvsKeys.bitbucketEvent(repoUuid, eventKey))) ?? null;
+}
+
+export async function setBitbucketEvent(repoUuid, eventKey, record) {
+  return safeKvsSet(kvsKeys.bitbucketEvent(repoUuid, eventKey), record);
+}
+
+export async function getBitbucketActivity(issueKey) {
+  return (await kvs.get(kvsKeys.bitbucketActivity(issueKey))) ?? null;
+}
+
+export async function setBitbucketActivity(issueKey, state) {
+  return safeKvsSet(kvsKeys.bitbucketActivity(issueKey), state);
+}
+
+export async function setBitbucketUnmatched(repoUuid, eventKey, record) {
+  return safeKvsSet(kvsKeys.bitbucketUnmatched(repoUuid, eventKey), record);
+}
+
+/**
+ * Retrieves an encrypted repository webhook HMAC secret from Forge KVS Secret Store.
+ * Never log the returned value.
+ * @param {string} workspaceUuid
+ * @param {string} repoUuid
+ * @returns {Promise<string | null>}
+ */
+export async function getBitbucketRepoSecret(workspaceUuid, repoUuid) {
+  const key = kvsKeys.bitbucketRepoSecret(workspaceUuid, repoUuid);
+  const check = validateKvsKey(key);
+  if (!check.ok) {
+    return null;
+  }
+  const secret = await kvs.getSecret(check.key);
+  return typeof secret === 'string' && secret.length > 0 ? secret : null;
+}
+
+/**
+ * Stores an encrypted repository webhook HMAC secret in Forge KVS Secret Store.
+ * Never stores secrets in ordinary KVS and never logs or echoes the secret value.
+ * @param {string} workspaceUuid
+ * @param {string} repoUuid
+ * @param {string} secret
+ */
+export async function setBitbucketRepoSecret(workspaceUuid, repoUuid, secret) {
+  const key = kvsKeys.bitbucketRepoSecret(workspaceUuid, repoUuid);
+  const check = validateKvsKey(key);
+  if (!check.ok) {
+    const err = new Error(check.error.message);
+    err.code = check.error.code;
+    throw err;
+  }
+  if (typeof secret !== 'string' || !secret.trim()) {
+    const err = new Error('Webhook secret must be a non-empty string.');
+    err.code = 'SCHEMA_VALIDATION_ERROR';
+    throw err;
+  }
+  await kvs.setSecret(check.key, secret);
+}
+
+/**
+ * Deletes an encrypted repository webhook HMAC secret from Forge KVS Secret Store.
+ * @param {string} workspaceUuid
+ * @param {string} repoUuid
+ */
+export async function deleteBitbucketRepoSecret(workspaceUuid, repoUuid) {
+  const key = kvsKeys.bitbucketRepoSecret(workspaceUuid, repoUuid);
+  const check = validateKvsKey(key);
+  if (!check.ok) {
+    return;
+  }
+  await kvs.deleteSecret(check.key);
 }

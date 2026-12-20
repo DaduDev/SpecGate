@@ -15,6 +15,11 @@ import {
   startAuditRun,
   submitHumanSignOff,
 } from '../services/auditService.js';
+import {
+  connectRepo,
+  disconnectRepo,
+  rotateRepoSecret,
+} from '../services/bitbucketPushService.js';
 
 const resolver = new Resolver();
 
@@ -92,11 +97,39 @@ resolver.define('submitSignOff', async (req) => {
   });
 });
 
-// Temporary Phase 3->4 bridge so existing frontend/index.jsx renders without error before Phase 4 UI buildout.
-resolver.define('getSpikeStatus', async (req) => {
+resolver.define('connectBitbucketRepo', async (req) => {
   const issueKey = extractIssueKeyFromContext(req);
-  const cloudId = extractCloudIdFromContext(req);
-  return getIssuePanelState({ issueKey, cloudId, autoBuild: false });
+  // Strictly derive actor identity from Forge invocation context (never client admin flags).
+  const accountId = req?.context?.accountId ?? '';
+  return connectRepo({
+    connectionInput: req?.payload?.connection,
+    webhookSecret: req?.payload?.webhookSecret,
+    accountId,
+    issueKey,
+  });
+});
+
+resolver.define('rotateBitbucketRepoSecret', async (req) => {
+  const issueKey = extractIssueKeyFromContext(req);
+  const accountId = req?.context?.accountId ?? '';
+  return rotateRepoSecret({
+    workspaceUuid: req?.payload?.workspaceUuid,
+    repositoryUuid: req?.payload?.repositoryUuid,
+    webhookSecret: req?.payload?.webhookSecret,
+    accountId,
+    issueKey,
+  });
+});
+
+resolver.define('disconnectBitbucketRepo', async (req) => {
+  const issueKey = extractIssueKeyFromContext(req);
+  const accountId = req?.context?.accountId ?? '';
+  return disconnectRepo({
+    workspaceUuid: req?.payload?.workspaceUuid,
+    repositoryUuid: req?.payload?.repositoryUuid,
+    accountId,
+    issueKey,
+  });
 });
 
 export const handler = resolver.getDefinitions();

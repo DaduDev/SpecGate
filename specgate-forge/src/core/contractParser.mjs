@@ -341,11 +341,18 @@ export function parseJiraIssue(jiraIssue) {
         : '';
   const description = jiraIssue?.fields?.description ?? jiraIssue?.description ?? null;
 
+  const browseUrl =
+    typeof jiraIssue?.self === 'string' && /^https?:\/\/[^/]+\/rest\/api\/\d+\/issue\//i.test(jiraIssue.self)
+      ? `${jiraIssue.self.replace(/\/rest\/api\/\d+\/issue\/.*$/i, '')}/browse/${issueKey}`
+      : typeof jiraIssue?.self === 'string'
+        ? jiraIssue.self
+        : null;
+
   const source = {
     sourceId: issueKey || 'JIRA-ISSUE',
     sourceType: 'jira_issue',
     title: summary ? `${issueKey}: ${summary}` : issueKey,
-    url: typeof jiraIssue?.self === 'string' ? jiraIssue.self : null,
+    url: browseUrl,
   };
 
   if (typeof description === 'string') {
@@ -973,7 +980,7 @@ export function parseConfluencePage(pageInput) {
  * Builds a deterministic SpecContract from Jira issue + Confluence sources,
  * applying §3.1.1 deduplication, ADR Consequences default-disabled rule,
  * 15-item active cap, and monotonic nextSeq initialization.
- * @param {{ issueKey: string, jiraIssue?: any, confluencePages?: Array<any>, sources?: Array<any>, discoveryMode?: 'teamwork_graph' | 'fallback_cql' | 'explicit_only' | 'demo_scenario', updatedAt?: string, version?: number }} input
+ * @param {{ issueKey: string, jiraIssue?: any, confluencePages?: Array<any>, sources?: Array<any>, discoveryMode?: 'teamwork_graph' | 'fallback_cql' | 'explicit_only' | 'demo_scenario', discoveryDiagnostics?: any, updatedAt?: string, version?: number }} input
  */
 export function extractSpecContract(input) {
   const issueKey = normalizeIssueKey(
@@ -1088,6 +1095,11 @@ export function extractSpecContract(input) {
     0
   );
 
+  const discoveryDiagnostics =
+    input?.discoveryDiagnostics && typeof input.discoveryDiagnostics === 'object'
+      ? input.discoveryDiagnostics
+      : null;
+
   return {
     issueKey,
     version,
@@ -1097,6 +1109,39 @@ export function extractSpecContract(input) {
     autoDisabledCount,
     sources,
     items,
+    ...(discoveryDiagnostics ? { discoveryDiagnostics } : {}),
+  };
+}
+
+/**
+ * Resolves Confluence availability and persistent non-blocking banner from saved SpecContract
+ * discoveryDiagnostics. Never infers unavailability solely from discoveryMode === 'explicit_only'.
+ * @param {any} contract
+ * @returns {{ confluenceAvailable: boolean, jiraOnlyFallback: boolean, confluenceBanner: string | null }}
+ */
+export function resolveContractConfluenceDiagnostics(contract) {
+  const diag = contract?.discoveryDiagnostics;
+  if (diag && typeof diag === 'object' && typeof diag.confluenceAvailable === 'boolean') {
+    if (diag.confluenceAvailable === false) {
+      return {
+        confluenceAvailable: false,
+        jiraOnlyFallback: true,
+        confluenceBanner:
+          diag.confluenceBanner ||
+          'Confluence context could not be loaded (Jira-only fallback active).',
+      };
+    }
+    return {
+      confluenceAvailable: true,
+      jiraOnlyFallback: false,
+      confluenceBanner: null,
+    };
+  }
+
+  return {
+    confluenceAvailable: true,
+    jiraOnlyFallback: false,
+    confluenceBanner: null,
   };
 }
 

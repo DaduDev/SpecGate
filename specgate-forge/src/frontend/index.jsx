@@ -1,55 +1,111 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Button,
-  Code,
   Heading,
   Inline,
   Lozenge,
   SectionMessage,
+  Spinner,
   Stack,
   Strong,
   Text,
 } from '@forge/react';
 import { invoke, rovo } from '@forge/bridge';
 
+import { AuditSection } from './components/AuditSection';
+import { ContractSection } from './components/ContractSection';
+import { DiffSection } from './components/DiffSection';
+import { RepositoryActivitySection } from './components/RepositoryActivitySection';
+import { SignOffSection } from './components/SignOffSection';
+
 const POLL_INTERVAL_MS = 5000;
 const POLL_TIMEOUT_MS = 180000;
 
+function extractErrorMessage(res, fallback) {
+  if (typeof res?.error === 'string' && res.error) {
+    return res.error;
+  }
+  if (typeof res?.error?.message === 'string' && res.error.message) {
+    return res.error.message;
+  }
+  return fallback;
+}
+
 const App = () => {
-  const [status, setStatus] = useState(null);
+  const [panelState, setPanelState] = useState(null);
+  const [confluenceBanner, setConfluenceBanner] = useState(null);
   const [rovoEnabled, setRovoEnabled] = useState(null);
-  const [isSeeding, setIsSeeding] = useState(false);
-  const [isLaunching, setIsLaunching] = useState(false);
-  const [isResetting, setIsResetting] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isRefreshingPanel, setIsRefreshingPanel] = useState(false);
+  const [isRefreshingContract, setIsRefreshingContract] = useState(false);
+  const [isSavingContract, setIsSavingContract] = useState(false);
+  const [isStagingDiff, setIsStagingDiff] = useState(false);
+  const [isLaunchingRovo, setIsLaunchingRovo] = useState(false);
+  const [isLoadingDemo, setIsLoadingDemo] = useState(false);
+  const [isSubmittingSignOff, setIsSubmittingSignOff] = useState(false);
+  const [isManagingRepo, setIsManagingRepo] = useState(false);
   const [isPolling, setIsPolling] = useState(false);
   const [pollTimedOut, setPollTimedOut] = useState(false);
-  const [seedMessage, setSeedMessage] = useState(null);
   const [error, setError] = useState(null);
 
-  const pollStartAuditedAtRef = useRef(null);
+  const expectedRunIdRef = useRef(null);
   const pollStartedAtRef = useRef(0);
 
-  const loadStatus = useCallback(async () => {
-    setError(null);
+  const fetchPanelState = useCallback(async ({ autoBuild = false, quiet = false } = {}) => {
+    if (!quiet) {
+      setError(null);
+    }
     try {
-      const data = await invoke('getSpikeStatus');
-      setStatus(data);
+      const data = await invoke('getIssuePanelState', { autoBuild });
+      if (!data?.ok) {
+        if (!quiet) {
+          setError(extractErrorMessage(data, 'Failed to load SpecGate panel state.'));
+        }
+        return null;
+      }
+      setPanelState(data);
+      if (data.confluenceBanner) {
+        setConfluenceBanner(data.confluenceBanner);
+      } else if (data.confluenceAvailable === true) {
+        setConfluenceBanner(null);
+      }
       return data;
     } catch (err) {
-      setError(err?.message || 'Failed to load Spike 1.9/1.10 status');
+      if (!quiet) {
+        setError(err?.message || 'Failed to load SpecGate panel state.');
+      }
       return null;
     }
   }, []);
 
   useEffect(() => {
-    loadStatus();
-    rovo.isEnabled()
-      .then((enabled) => setRovoEnabled(Boolean(enabled)))
-      .catch((err) => {
-        setRovoEnabled(false);
-        setError(err?.message || 'Failed to check rovo.isEnabled()');
+    let active = true;
+    const init = async () => {
+      setIsInitialLoading(true);
+      await fetchPanelState({ autoBuild: true });
+      if (active) {
+        setIsInitialLoading(false);
+      }
+    };
+    init();
+
+    rovo
+      .isEnabled()
+      .then((enabled) => {
+        if (active) {
+          setRovoEnabled(Boolean(enabled));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setRovoEnabled(false);
+        }
       });
-  }, [loadStatus]);
+
+    return () => {
+      active = false;
+    };
+  }, [fetchPanelState]);
 
   useEffect(() => {
     if (!isPolling) {
@@ -57,18 +113,23 @@ const App = () => {
     }
 
     const timerId = setInterval(async () => {
-      const data = await loadStatus();
+      const data = await fetchPanelState({ autoBuild: false, quiet: true });
       const report = data?.auditReport ?? null;
-      const hasNewSubmission =
-        report &&
-        report.submittedItemIds?.length > 0 &&
-        report.auditedAt !== pollStartAuditedAtRef.current;
+      const expectedRunId = expectedRunIdRef.current;
+      const matchesRun = !expectedRunId || report?.auditId === expectedRunId;
+      const isComplete =
+        Boolean(report) &&
+        matchesRun &&
+        Array.isArray(report.remainingItemIds) &&
+        report.remainingItemIds.length === 0 &&
+        (report.submittedItemIds?.length ?? 0) > 0;
 
-      if (hasNewSubmission && report.remainingItemIds?.length === 0) {
+      if (isComplete) {
         setIsPolling(false);
         setPollTimedOut(false);
         return;
       }
+
       if (Date.now() - pollStartedAtRef.current >= POLL_TIMEOUT_MS) {
         setIsPolling(false);
         setPollTimedOut(true);
@@ -76,258 +137,350 @@ const App = () => {
     }, POLL_INTERVAL_MS);
 
     return () => clearInterval(timerId);
-  }, [isPolling, loadStatus]);
+  }, [isPolling, fetchPanelState]);
 
-  const handleSeed = useCallback(
-    async (mode) => {
+  const handleRefreshPanel = useCallback(async () => {
+    setIsRefreshingPanel(true);
+    await fetchPanelState({ autoBuild: false });
+    setIsRefreshingPanel(false);
+  }, [fetchPanelState]);
+
+  const handleRefreshContract = useCallback(async () => {
+    setError(null);
+    setIsRefreshingContract(true);
+    try {
+      const res = await invoke('buildOrRefreshContract');
+      if (!res?.ok) {
+        setError(extractErrorMessage(res, 'Failed to build or refresh Spec Contract.'));
+        return res;
+      }
+      setConfluenceBanner(res.confluenceAvailable === false ? res.confluenceBanner : null);
+      await fetchPanelState({ autoBuild: false });
+      return res;
+    } catch (err) {
+      setError(err?.message || 'Failed to build or refresh Spec Contract.');
+      return { ok: false };
+    } finally {
+      setIsRefreshingContract(false);
+    }
+  }, [fetchPanelState]);
+
+  const handleSaveContract = useCallback(
+    async (items) => {
       setError(null);
-      setSeedMessage(null);
-      setIsPolling(false);
-      setPollTimedOut(false);
-      setIsSeeding(true);
+      setIsSavingContract(true);
       try {
-        const resolverName = mode === '1.10' ? 'seedSpike110' : 'seedSpike19';
-        const res = await invoke(resolverName);
+        const res = await invoke('saveContract', { items });
         if (!res?.ok) {
-          setError(res?.error || `Failed to seed Spike ${mode}`);
-        } else {
-          setSeedMessage(
-            `Seeded Spike ${res.spikeMode} on ${res.issueKey}: ${res.contractItemCount} items, ` +
-              `storedDiff=${res.storedDiffBytes} B, agentPreview=${res.agentPreviewBytes} B ` +
-              `(truncated=${String(res.agentTruncated)}, omittedFiles=${res.omittedFilesCount}), runId=${res.runId}`
-          );
+          setError(extractErrorMessage(res, 'Failed to save Spec Contract.'));
+          return res;
         }
-        await loadStatus();
+        await fetchPanelState({ autoBuild: false });
+        return res;
       } catch (err) {
-        setError(err?.message || `Failed to seed Spike ${mode}`);
+        setError(err?.message || 'Failed to save Spec Contract.');
+        return { ok: false };
       } finally {
-        setIsSeeding(false);
+        setIsSavingContract(false);
       }
     },
-    [loadStatus]
+    [fetchPanelState]
   );
 
-  const handleResetRun = useCallback(async () => {
-    setError(null);
-    setIsPolling(false);
-    setPollTimedOut(false);
-    setIsResetting(true);
-    try {
-      const res = await invoke('startNewSpikeRun');
-      if (!res?.ok) {
-        setError(res?.error || 'Failed to allocate a fresh audit run');
-      } else {
-        setSeedMessage(`Allocated fresh audit run ${res.runId} for Spike ${res.spikeMode}.`);
+  const handleStageDiff = useCallback(
+    async (diffText) => {
+      setError(null);
+      setIsStagingDiff(true);
+      try {
+        const res = await invoke('stageManualDiff', { diffText });
+        if (!res?.ok) {
+          setError(extractErrorMessage(res, 'Failed to stage diff.'));
+          return res;
+        }
+        await fetchPanelState({ autoBuild: false });
+        return res;
+      } catch (err) {
+        setError(err?.message || 'Failed to stage diff.');
+        return { ok: false };
+      } finally {
+        setIsStagingDiff(false);
       }
-      await loadStatus();
-    } catch (err) {
-      setError(err?.message || 'Failed to reset audit run');
-    } finally {
-      setIsResetting(false);
-    }
-  }, [loadStatus]);
+    },
+    [fetchPanelState]
+  );
 
-  const handleLaunchRovo = useCallback(async () => {
-    const issueKey = status?.issueKey;
-    if (!issueKey || issueKey === 'UNKNOWN') {
-      setError('Issue key is not available yet. Click Refresh and try again.');
+  const handleStartRovoAudit = useCallback(async () => {
+    const issueKey = panelState?.issueKey;
+    if (!issueKey) {
+      setError('Jira issue key is not available yet. Click Refresh and try again.');
       return;
     }
 
     setError(null);
-    setIsLaunching(true);
     setPollTimedOut(false);
+    setIsLaunchingRovo(true);
 
     try {
       const enabled = await rovo.isEnabled();
       setRovoEnabled(Boolean(enabled));
       if (!enabled) {
-        setIsLaunching(false);
+        setIsLaunchingRovo(false);
         return;
       }
 
-      // If previous run already has submitted items, allocate a fresh runId first so re-audits never collide.
-      let activeReport = status?.auditReport ?? null;
-      if (!activeReport || (activeReport.submittedItemIds?.length ?? 0) > 0) {
-        const fresh = await invoke('startNewSpikeRun');
-        if (!fresh?.ok) {
-          setError(fresh?.error || 'Seed Spike 1.9 or 1.10 before launching Rovo.');
-          setIsLaunching(false);
-          return;
-        }
-        const refreshed = await loadStatus();
-        activeReport = refreshed?.auditReport ?? null;
+      const fresh = await invoke('startAuditRun');
+      if (!fresh?.ok) {
+        setError(extractErrorMessage(fresh, 'Unable to initialize a new Rovo audit run.'));
+        setIsLaunchingRovo(false);
+        return;
       }
 
-      pollStartAuditedAtRef.current = activeReport?.auditedAt ?? null;
+      expectedRunIdRef.current = fresh.runId;
       pollStartedAtRef.current = Date.now();
       setIsPolling(true);
+      await fetchPanelState({ autoBuild: false, quiet: true });
 
       await rovo.open({
         type: 'forge',
         agentKey: 'specgate-auditor',
         agentName: 'SpecGate Auditor',
-        prompt: `Audit Jira issue ${issueKey} against its Spec Contract and staged diff using get-spec-contract, get-staged-diff, and submit-audit.`,
+        prompt: `Audit Jira issue ${issueKey} for audit runId ${fresh.runId}. Call get-spec-contract and get-staged-diff for ${issueKey}, then submit verdicts incrementally via submit-audit until remainingItemIds is empty.`,
       });
     } catch (err) {
       setIsPolling(false);
-      setError(err?.message || 'Failed to open SpecGate Auditor via rovo.open()');
+      setError(err?.message || 'Failed to open SpecGate Auditor.');
     } finally {
-      setIsLaunching(false);
+      setIsLaunchingRovo(false);
     }
-  }, [loadStatus, status]);
+  }, [fetchPanelState, panelState?.issueKey]);
 
-  const spikeMode = status?.spikeConfig?.spikeMode ?? 'none';
-  const contract = status?.contract ?? null;
-  const stagedDiff = status?.stagedDiff ?? null;
-  const agentPreview = status?.agentPreview ?? null;
-  const auditReport = status?.auditReport ?? null;
-  const results = Array.isArray(auditReport?.results) ? auditReport.results : [];
-  const counts = auditReport?.counts ?? null;
+  const handleLoadDemoScenario = useCallback(async () => {
+    setError(null);
+    setIsPolling(false);
+    setPollTimedOut(false);
+    setIsLoadingDemo(true);
+    try {
+      const res = await invoke('loadDemoScenario');
+      if (!res?.ok) {
+        setError(extractErrorMessage(res, 'Failed to load Demo Scenario.'));
+        return res;
+      }
+      setConfluenceBanner(null);
+      await fetchPanelState({ autoBuild: false });
+      return res;
+    } catch (err) {
+      setError(err?.message || 'Failed to load Demo Scenario.');
+      return { ok: false };
+    } finally {
+      setIsLoadingDemo(false);
+    }
+  }, [fetchPanelState]);
+
+  const handleSubmitSignOff = useCallback(
+    async ({ decision, note }) => {
+      setError(null);
+      setIsSubmittingSignOff(true);
+      try {
+        const res = await invoke('submitSignOff', { decision, note });
+        if (!res?.ok) {
+          setError(extractErrorMessage(res, 'Failed to submit Human Sign-Off.'));
+          return res;
+        }
+        await fetchPanelState({ autoBuild: false });
+        return res;
+      } catch (err) {
+        setError(err?.message || 'Failed to submit Human Sign-Off.');
+        return { ok: false };
+      } finally {
+        setIsSubmittingSignOff(false);
+      }
+    },
+    [fetchPanelState]
+  );
+
+  const handleConnectRepo = useCallback(
+    async (connection, webhookSecret = '') => {
+      setError(null);
+      setIsManagingRepo(true);
+      try {
+        const res = await invoke('connectBitbucketRepo', { connection, webhookSecret });
+        if (!res?.ok) {
+          setError(extractErrorMessage(res, 'Failed to connect Bitbucket repository.'));
+          return res;
+        }
+        await fetchPanelState({ autoBuild: false });
+        return res;
+      } catch (err) {
+        setError(err?.message || 'Failed to connect Bitbucket repository.');
+        return { ok: false };
+      } finally {
+        setIsManagingRepo(false);
+      }
+    },
+    [fetchPanelState]
+  );
+
+  const handleRotateRepoSecret = useCallback(
+    async ({ workspaceUuid, repositoryUuid, webhookSecret }) => {
+      setError(null);
+      setIsManagingRepo(true);
+      try {
+        const res = await invoke('rotateBitbucketRepoSecret', {
+          workspaceUuid,
+          repositoryUuid,
+          webhookSecret,
+        });
+        if (!res?.ok) {
+          setError(extractErrorMessage(res, 'Failed to rotate Bitbucket webhook secret.'));
+          return res;
+        }
+        await fetchPanelState({ autoBuild: false });
+        return res;
+      } catch (err) {
+        setError(err?.message || 'Failed to rotate Bitbucket webhook secret.');
+        return { ok: false };
+      } finally {
+        setIsManagingRepo(false);
+      }
+    },
+    [fetchPanelState]
+  );
+
+  const handleDisconnectRepo = useCallback(
+    async ({ workspaceUuid, repositoryUuid }) => {
+      setError(null);
+      setIsManagingRepo(true);
+      try {
+        const res = await invoke('disconnectBitbucketRepo', { workspaceUuid, repositoryUuid });
+        if (!res?.ok) {
+          setError(extractErrorMessage(res, 'Failed to disconnect Bitbucket repository.'));
+          return res;
+        }
+        await fetchPanelState({ autoBuild: false });
+        return res;
+      } catch (err) {
+        setError(err?.message || 'Failed to disconnect Bitbucket repository.');
+        return { ok: false };
+      } finally {
+        setIsManagingRepo(false);
+      }
+    },
+    [fetchPanelState]
+  );
+
+  const issueKey = panelState?.issueKey ?? null;
+  const contract = panelState?.contract ?? null;
+  const stagedDiff = panelState?.stagedDiff ?? null;
+  const agentPreview = panelState?.agentPreview ?? null;
+  const auditReport = panelState?.auditReport ?? null;
+  const signOff = panelState?.signOff ?? null;
+  const staleStatus = panelState?.staleStatus ?? null;
+  const verificationReceipt = panelState?.verificationReceipt ?? null;
+  const bitbucketRepos = panelState?.bitbucketRepos ?? [];
+  const bitbucketActivity = panelState?.bitbucketActivity ?? null;
 
   return (
-    <Stack space="space.150">
-      <Heading size="medium">SpecGate (Spikes 1.9 &amp; 1.10 Harness)</Heading>
-
-      <Inline space="space.100" alignBlock="center">
-        <Text>
-          Issue: <Strong>{status?.issueKey ?? 'Loading...'}</Strong>
-        </Text>
-        <Lozenge appearance={spikeMode === '1.10' ? 'moved' : spikeMode === '1.9' ? 'inprogress' : 'default'}>
-          {spikeMode === 'none' ? 'No Seed' : `Spike ${spikeMode}`}
-        </Lozenge>
-        <Lozenge appearance={rovoEnabled ? 'success' : rovoEnabled === false ? 'removed' : 'inprogress'}>
-          {rovoEnabled === null ? 'Checking Rovo' : rovoEnabled ? 'Rovo Enabled' : 'Rovo Disabled'}
-        </Lozenge>
-        {isPolling && <Lozenge appearance="inprogress">Polling KVS (5s)</Lozenge>}
+    <Stack space="space.200">
+      <Inline space="space.100" spread="space-between" alignBlock="center" shouldWrap>
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Heading size="medium">SpecGate</Heading>
+          <Lozenge appearance="default">{issueKey || 'Loading...'}</Lozenge>
+          <Lozenge appearance="discovery">Runs on Atlassian</Lozenge>
+          {isInitialLoading && <Spinner size="small" />}
+        </Inline>
+        <Inline space="space.100">
+          <Button
+            appearance="default"
+            onClick={handleLoadDemoScenario}
+            isDisabled={isLoadingDemo || isLaunchingRovo}
+          >
+            {isLoadingDemo ? 'Loading Demo...' : 'Load Demo Scenario'}
+          </Button>
+          <Button
+            appearance="subtle"
+            onClick={handleRefreshPanel}
+            isDisabled={isRefreshingPanel || isInitialLoading}
+          >
+            {isRefreshingPanel ? 'Refreshing...' : 'Refresh'}
+          </Button>
+        </Inline>
       </Inline>
 
-      {rovoEnabled === false && (
-        <SectionMessage appearance="warning" title="Rovo is disabled on this site">
-          <Text>
-            <Code>rovo.isEnabled()</Code> returned false, so <Code>rovo.open()</Code> is disabled.
-          </Text>
-        </SectionMessage>
-      )}
-
-      {pollTimedOut && (
-        <SectionMessage appearance="information" title="Polling timed out (3m)">
-          <Text>
-            Click Refresh to inspect partial or completed KVS audit submissions.
-          </Text>
-        </SectionMessage>
-      )}
-
-      {seedMessage && (
-        <SectionMessage appearance="information" title="Spike Seed / Run Ready">
-          <Text>{seedMessage}</Text>
-        </SectionMessage>
-      )}
+      <Text>
+        Deterministic specification verification gate for <Strong>{issueKey || 'Jira'}</Strong>:
+        build the Spec Contract, stage your diff, run Rovo / IDE MCP / Demo validation, and record
+        auditable Human Sign-Off.
+      </Text>
 
       {error && (
-        <SectionMessage appearance="error" title="Error">
+        <SectionMessage appearance="error" title="SpecGate error">
           <Text>{error}</Text>
         </SectionMessage>
       )}
 
-      <Inline space="space.100">
-        <Button
-          appearance="default"
-          onClick={() => handleSeed('1.9')}
-          isDisabled={isSeeding || !status?.issueKey}
-        >
-          {isSeeding ? 'Seeding...' : 'Seed Spike 1.9 (12 items / ~15 KiB)'}
-        </Button>
-        <Button
-          appearance="default"
-          onClick={() => handleSeed('1.10')}
-          isDisabled={isSeeding || !status?.issueKey}
-        >
-          {isSeeding ? 'Seeding...' : 'Seed Spike 1.10 (~45 KiB Truncated)'}
-        </Button>
-        <Button
-          appearance="primary"
-          onClick={handleLaunchRovo}
-          isDisabled={isLaunching || rovoEnabled !== true || !contract || !stagedDiff}
-        >
-          {isLaunching ? 'Opening Rovo...' : 'Audit with SpecGate Auditor'}
-        </Button>
-        <Button
-          appearance="default"
-          onClick={handleResetRun}
-          isDisabled={isResetting || !contract || !stagedDiff}
-        >
-          {isResetting ? 'Resetting...' : 'Reset Audit Run'}
-        </Button>
-        <Button appearance="subtle" onClick={loadStatus}>
-          Refresh
-        </Button>
-      </Inline>
+      <ContractSection
+        contract={contract}
+        confluenceBanner={confluenceBanner}
+        isRefreshing={isRefreshingContract}
+        isSaving={isSavingContract}
+        onRefreshContract={handleRefreshContract}
+        onSaveContract={handleSaveContract}
+      />
 
-      <Text>
-        Rovo not responding? Click Refresh after Rovo calls <Code>submit-audit</Code>, or inspect <Code>forge logs -e development</Code>.
-      </Text>
+      <DiffSection
+        stagedDiff={stagedDiff}
+        agentPreview={agentPreview}
+        isStaging={isStagingDiff}
+        onStageDiff={handleStageDiff}
+      />
 
-      {contract && stagedDiff ? (
-        <SectionMessage
-          appearance={agentPreview?.truncated ? 'warning' : 'information'}
-          title={`Seeded Contract (${contract.items?.length ?? 0} items) & Staged Diff`}
-        >
-          <Stack space="space.075">
-            <Text>
-              Stored Diff: <Strong>{stagedDiff.storedBytes ?? 0}</Strong> B (original {stagedDiff.originalBytes ?? 0} B) | Stripped:{' '}
-              <Code>{(stagedDiff.strippedFiles || []).join(', ') || 'none'}</Code>
-            </Text>
-            <Text>
-              Agent <Code>get-staged-diff</Code>: <Strong>{agentPreview?.diffBytes ?? 0}</Strong> B | Truncated:{' '}
-              <Code>{String(Boolean(agentPreview?.truncated))}</Code> | Omitted files:{' '}
-              <Strong>{agentPreview?.omittedFiles?.length ?? 0}</Strong>
-            </Text>
-            {agentPreview?.omittedFiles?.length > 0 && (
-              <Text>
-                Omitted paths:{' '}
-                <Code>
-                  {agentPreview.omittedFiles
-                    .slice(0, 5)
-                    .map((f) => `${f.path}(+${f.addedLines})`)
-                    .join(', ')}
-                  {agentPreview.omittedFiles.length > 5 ? ', ...' : ''}
-                </Code>
-              </Text>
-            )}
-          </Stack>
-        </SectionMessage>
-      ) : (
-        <Text>No Spike 1.9 or 1.10 dataset seeded yet for this issue.</Text>
-      )}
+      <RepositoryActivitySection
+        bitbucketRepos={bitbucketRepos}
+        bitbucketActivity={bitbucketActivity}
+        stagedDiff={stagedDiff}
+        auditReport={auditReport}
+        signOff={signOff}
+        staleStatus={staleStatus}
+        rovoEnabled={rovoEnabled}
+        isPolling={isPolling}
+        isManagingRepo={isManagingRepo}
+        isLaunchingRovo={isLaunchingRovo}
+        isRefreshingPanel={isRefreshingPanel}
+        onConnectRepo={handleConnectRepo}
+        onRotateRepoSecret={handleRotateRepoSecret}
+        onDisconnectRepo={handleDisconnectRepo}
+        onStartRovoAudit={handleStartRovoAudit}
+        onRefreshPanel={handleRefreshPanel}
+      />
 
-      {auditReport ? (
-        <SectionMessage
-          appearance={auditReport.remainingItemIds?.length === 0 ? 'success' : 'information'}
-          title={`Audit Run ${auditReport.auditId} (calls: ${status?.callCount ?? 0})`}
-        >
-          <Stack space="space.075">
-            <Text>
-              Submitted: <Strong>{auditReport.submittedItemIds?.length ?? 0}</Strong> | Remaining:{' '}
-              <Code>{(auditReport.remainingItemIds || []).join(', ') || 'none'}</Code>
-            </Text>
-            {counts && (
-              <Text>
-                Counts — Satisfied: <Strong>{counts.Satisfied ?? 0}</Strong> | Drifted:{' '}
-                <Strong>{counts.Drifted ?? 0}</Strong> | Conflict: <Strong>{counts.Conflict ?? 0}</Strong> | Unverified Evidence:{' '}
-                <Strong>{counts['Unverified Evidence'] ?? 0}</Strong>
-              </Text>
-            )}
-            {results.map((item) => (
-              <Text key={item.itemId}>
-                <Strong>{item.itemId}</Strong> [{item.displayStatus}]
-                {item.filePath ? ` (${item.filePath}${item.lineRange ? `:${item.lineRange}` : ''})` : ''}
-                {item.validationError ? ` — Validation: ${item.validationError}` : item.reason ? ` — ${item.reason}` : ''}
-              </Text>
-            ))}
-          </Stack>
-        </SectionMessage>
-      ) : null}
+      <AuditSection
+        issueKey={issueKey}
+        contract={contract}
+        stagedDiff={stagedDiff}
+        agentPreview={agentPreview}
+        auditReport={auditReport}
+        staleStatus={staleStatus}
+        rovoEnabled={rovoEnabled}
+        isPolling={isPolling}
+        pollTimedOut={pollTimedOut}
+        isLaunchingRovo={isLaunchingRovo}
+        isLoadingDemo={isLoadingDemo}
+        isRefreshingPanel={isRefreshingPanel}
+        onStartRovoAudit={handleStartRovoAudit}
+        onLoadDemoScenario={handleLoadDemoScenario}
+        onRefreshPanel={handleRefreshPanel}
+      />
+
+      <SignOffSection
+        issueKey={issueKey}
+        stagedDiff={stagedDiff}
+        auditReport={auditReport}
+        signOff={signOff}
+        staleStatus={staleStatus}
+        verificationReceipt={verificationReceipt}
+        isSubmitting={isSubmittingSignOff}
+        onSubmitSignOff={handleSubmitSignOff}
+      />
     </Stack>
   );
 };

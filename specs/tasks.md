@@ -164,22 +164,22 @@
 
 ## Phase 4: UI Kit Panel, Human Sign-Off, Demo Scenario & Judge README — Dec 19–20
 
-- [ ] **4.1 [P0] Build `ContractSection.jsx` & `DiffSection.jsx` (`render: native` UI Kit, including non-blocking Confluence degradation banner) (`<= 45m`)**
+- [x] **4.1 [P0] Build `ContractSection.jsx` & `DiffSection.jsx` (`render: native` UI Kit, including non-blocking Confluence degradation banner) (`<= 45m`)**
   - **Files:** `specgate-forge/src/frontend/components/ContractSection.jsx`, `specgate-forge/src/frontend/components/DiffSection.jsx`
   - **Spec:** Spec §3.1 (`AC3`, `AC4` + `autoDisabledCount` notice), §3.2 (`AC5`–`AC7` + truncation notice)
   - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint`
 
-- [ ] **4.2 [P0] Build `AuditSection.jsx` & `SignOffSection.jsx` (Rovo guard, `startAuditRun` + `rovo.open()`, `Load Demo Scenario`, permanent `"Rovo not responding?"` hint, Sign-Off & stale banner) (`<= 45m`)**
+- [x] **4.2 [P0] Build `AuditSection.jsx` & `SignOffSection.jsx` (Rovo guard, `startAuditRun` + `rovo.open()`, `Load Demo Scenario`, permanent `"Rovo not responding?"` hint, Sign-Off & stale banner) (`<= 45m`)**
   - **Files:** `specgate-forge/src/frontend/components/AuditSection.jsx`, `specgate-forge/src/frontend/components/SignOffSection.jsx`
   - **Spec:** Spec §3.3 (`AC9`–`AC11`), §3.4 (`AC14`–`AC20`), §3.5 (`AC21`–`AC23`)
   - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint`
 
-- [ ] **4.3 [P0] Wire `src/frontend/index.jsx` with 5s/3m bounded active-run polling + manual Refresh and deploy (`<= 45m`)**
+- [x] **4.3 [P0] Wire `src/frontend/index.jsx` with 5s/3m bounded active-run polling + manual Refresh and deploy (`<= 45m`)** *(Deployed `v4.6.0` to `development`, `Runs on Atlassian` eligible)*
   - **Files:** `specgate-forge/src/frontend/index.jsx`
   - **Spec:** Spec §3.1–§3.5; Plan §6
   - **Verification:** `Set-Location specgate-forge; npm run lint; forge lint; forge deploy -e development --non-interactive`; verify all workflows in Jira issue panel.
 
-- [ ] **4.4 [P0] Write Judge-focused `README.md` (architecture, Constitution invariants, `Load Demo Scenario` quickstart, Rovo & MCP setup) (`<= 45m`)**
+- [x] **4.4 [P0] Write Judge-focused `README.md` (architecture, Constitution invariants, `Load Demo Scenario` quickstart, Rovo & MCP setup) (`<= 45m`)**
   - **Files:** `README.md` (root) and/or `specgate-forge/README.md`
   - **Spec:** Constitution §1–§6; Spec §1–§4
   - **Verification:** `git status --short`; verify all commands (`node --test`, `npm run lint`, `forge lint`) listed in README execute accurately.
@@ -188,22 +188,51 @@
 
 ## Phase 5: Submission & Final Verification — Dec 20–21 (Dec 22 AM Buffer)
 
-- [ ] **5.1 [P0] Deploy to `production` environment, verify `Runs on Atlassian` eligibility, and generate Developer Console distribution link (`<= 45m`)**
+- [x] **5.1 [P0] Deploy to `production` environment, verify `Runs on Atlassian` eligibility, and generate Developer Console distribution link (`<= 45m`)** *(Deployed `v2.1.0` to `production`, `Runs on Atlassian` eligible — note: finalization changes below are local and have NOT been auto-deployed to production)*
   - **Files:** `specgate-forge/manifest.yml` (read-only check)
   - **Spec:** Constitution §1
   - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/*.test.mjs; npm run lint; forge lint; forge deploy -e production --non-interactive` and copy distribution link from Atlassian Developer Console.
 
-- [ ] **5.2 [P0] Fresh-site install test on clean Jira Cloud site (verify `Load Demo Scenario`, manual paste, Sign-Off comment, and MCP tools if enabled) (`<= 45m`)**
-  - **Files:** N/A (live cloud QA)
-  - **Spec:** Spec `AC1`–`AC27`
-  - **Verification:** Install via distribution link onto a clean Jira Cloud test site; verify `Load Demo Scenario` -> Audit results -> Sign-Off Jira comment -> stale detection on new paste.
+- [x] **4.5 [P0] Hackathon Finalization: Requirement Coverage Matrix, 3-Layer Evidence Inspector, Verification Receipt, Persistent Jira-Only Diagnostics, Backend Concurrency Hardening & AC28 Sign-Off Guard (`<= 45m`)** *(Local code + unit tests + ESLint + Forge lint verified; NOT yet deployed to production)*
+  - **Files:** `specs/spec.md`, `specgate-forge/src/core/contractParser.mjs`, `specgate-forge/src/core/traceabilityFormatter.mjs`, `specgate-forge/src/core/verificationReceipt.mjs`, `specgate-forge/src/forge/services/auditService.js`, `specgate-forge/src/frontend/components/AuditSection.jsx`, `specgate-forge/src/frontend/components/SignOffSection.jsx`, `specgate-forge/src/frontend/components/ContractSection.jsx`, `specgate-forge/src/frontend/index.jsx`, `specgate-forge/src/core/__tests__/*.test.mjs`, `specgate-forge/src/forge/__tests__/auditService.test.mjs`, `README.md`
+  - **Spec:** Constitution §1–§6; Spec `AC1`–`AC28`
+  - **Verification:** `Set-Location specgate-forge; node --test src/core/__tests__/*.test.mjs src/forge/__tests__/*.test.mjs; npm run lint; forge lint`
 
-- [ ] **5.3 [P0] Write 3-minute demo script and record demo video (`<= 45m`)**
-  - **Files:** `docs/demo-script.md` (optional script notes)
+- [ ] **5.2 [P0] Fresh-site install test on clean Jira Cloud site (verify `Load Demo Scenario`, manual paste, Sign-Off comment, and MCP tools if enabled) (`<= 45m`)** *(BLOCKED locally — requires authorized production deploy of latest local changes + manual clean-site QA; checklist ready at `docs/fresh-site-qa-checklist.md`)*
+  - **Files:** `docs/fresh-site-qa-checklist.md`
+  - **Spec:** Spec `AC1`–`AC28`
+  - **Verification:** Install via distribution link onto a clean Jira Cloud test site and complete every item in `docs/fresh-site-qa-checklist.md`.
+
+- [ ] **5.3 [P0] Write 3-minute demo script and record demo video (`<= 45m`)** *(Script complete at `docs/demo-script.md`; video recording pending manual capture)*
+  - **Files:** `docs/demo-script.md`
   - **Spec:** Spec §3.1–§3.6
-  - **Verification:** Video clearly demonstrates: (1) Spec Contract build + edit, (2) Diff staging + lockfile strip, (3) Rovo/MCP or Demo Scenario deterministic validation catching hallucinated evidence & confirming absence-based findings, (4) Human Sign-Off Jira traceability comment.
+  - **Verification:** Video clearly demonstrates: (1) Spec Contract build + edit, (2) Diff staging + lockfile strip, (3) Requirement Coverage Matrix & 3-layer Evidence Inspector (`Satisfied`, `Conflict`, absence/unverified), (4) Human Sign-Off AC28 note + Verification Receipt + Jira traceability comment + stale detection.
 
-- [ ] **5.4 [P0] Prepare & submit Devpost entry (Target: Dec 21 EOD; Hard Deadline: Dec 22 12:00 PM PT) (`<= 45m`)**
-  - **Files:** N/A (Devpost portal)
+- [ ] **5.4 [P0] Prepare & submit Devpost entry (Target: Dec 21 EOD; Hard Deadline: Dec 22 12:00 PM PT) (`<= 45m`)** *(Submission draft complete at `docs/devpost-submission.md`; final URLs & Devpost portal submission pending manual action)*
+  - **Files:** `docs/devpost-submission.md`
   - **Spec:** All project deliverables
   - **Verification:** Confirm public GitHub repo URL, distribution install link, video URL, and `Runs on Atlassian` / Forge MCP details are submitted before Dec 21 EOD.
+
+---
+
+## Phase 6: SpecGate V5 — Bitbucket Push-to-Verification (Compatibility-Gated)
+
+- [x] **6.1 [P0] Verify Forge Bitbucket trigger, `read:repository:bitbucket`, `requestBitbucket`, REST v2 diff order, and `app.compatibility` constraint** *(STOP-GATE confirmed from official docs: single-site required-app compatibility supports Jira+Confluence only; live Bitbucket triggers require separate Bitbucket companion app or Global Apps EAP; production scopes & manifest compatibility preserved)*
+- [x] **6.2 [P0] Implement `src/core/bitbucketPush.mjs` + unit tests (`AC29`–`AC34`)** *(50/50 tests passing across `src/core/` and `src/forge/`)*
+- [x] **6.3 [P0] Implement `src/forge/clients/bitbucketClient.js`, `src/forge/services/bitbucketPushService.js`, `src/forge/handlers/bitbucketEvents.js`, and KVS/resolver wiring** *(Handler intentionally NOT wired into `manifest.yml` `trigger:` / `read:repository:bitbucket` due to verified compatibility constraint)*
+- [x] **6.4 [P0] Add `RepositoryActivitySection.jsx` to Jira Issue Panel with explicit connection management, all activity states, and honest compatibility notice**
+- [ ] **6.5 [P0] Run full test suite, `npm run lint`, `forge lint`, static compliance checks, and `development`-only deploy** *(50/50 tests, ESLint, `forge lint` zero warnings, static checks, and `development` deploy `v4.9.0` all passed; live Bitbucket push event remains BLOCKED by Forge compatibility model until paired with a Bitbucket companion app or Global Apps EAP)*
+
+---
+
+## Phase 7: SpecGate V6 — Automated Bitbucket Pipelines Ingestion (Stage 1)
+
+- [x] **7.1 [P0] Update `specs/constitution.md`, `specs/spec.md` (`AC35`–`AC42`), `specs/plan.md`, and `specs/tasks.md` first**
+- [x] **7.2 [P0] Implement `src/core/bitbucketPipeline.mjs` and update `diffParser.mjs`, `kvsGuard.mjs`, `verificationReceipt.mjs` for `bitbucket_pipeline`**
+- [x] **7.3 [P0] Implement KVS Secret Store helpers, server-side Jira admin check (`mypermissions`), `bitbucketPipelineIngestService.js`, `bitbucketPipelineWebTrigger.js`, and static `webtrigger` in `manifest.yml`**
+- [x] **7.4 [P0] Create `examples/bitbucket-pipelines.yml` and `scripts/specgate-bitbucket-pipeline.py`**
+- [x] **7.5 [P0] Enhance `RepositoryActivitySection.jsx`, `DiffSection.jsx`, and `index.jsx` for secret configuration/rotation and `bitbucket_pipeline` activity states**
+- [x] **7.6 [P0] Add comprehensive V6 core + Forge regression tests, run full test suite, `npm run lint`, `forge lint`, and cross-language HMAC parity check** *(58/58 tests passing, ESLint clean, `forge lint` zero issues, Node/Python HMAC vector match)*
+- [x] **7.7 [P0] Deploy to `development` only, check `forge eligibility -e development`, document `forge webtrigger create` + `docs/bitbucket-pipelines-setup.md`, and update `README.md`** *(Deployed `v4.10.0` to `development` — `Runs on Atlassian` eligible; production untouched; `forge webtrigger create` interactive step documented for user)*
+- [ ] **7.8 [P0] Stage 1 Live Bitbucket Cloud Verification (Manual — requires real repo variables, `forge webtrigger create`, and a live `feature/*` push)**
+- [ ] **7.9 [Stage 2 — Pending] Automatic Rovo Execution via Jira Automation (Deferred until Stage 1 passes real Bitbucket Cloud testing)**

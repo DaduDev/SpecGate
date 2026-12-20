@@ -1,0 +1,24 @@
+# SpecGate Stage 1 — Merge-friendly Bitbucket Pipelines snippet
+#
+# Merge the `clone` setting and `branches.feature/*` step into your existing
+# repository `bitbucket-pipelines.yml` rather than overwriting unrelated pipelines.
+#
+# Required Bitbucket Repository Variables (Settings -> Pipelines -> Repository variables):
+#   - SPECGATE_WEBTRIGGER_URL     (Secured) — output from `forge webtrigger create`
+#   - SPECGATE_WEBTRIGGER_SECRET  (Secured) — output from `openssl rand -hex 32`
+#   - SPECGATE_BASE_BRANCH        (Optional, default: main) — target branch for merge-base diff
+#
+# Never commit real URLs or secrets to this repository.
+
+clone:
+  depth: full
+
+pipelines:
+  branches:
+    'feature/*':
+      - step:
+          name: SpecGate Diff Ingestion
+          image: python:3.12-slim
+          script:
+            - apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+            - python3 scripts/specgate-bitbucket-pipeline.py

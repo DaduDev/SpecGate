@@ -17,7 +17,7 @@ function isConfluenceUnavailableResult(res) {
   return res.status === null || CONFLUENCE_BLOCKED_STATUSES.has(res.status);
 }
 
-async function requestConfluenceWithFallback(label, buildRoute, { allowAppFallback = true } = {}) {
+async function callConfluenceWithFallback(label, buildRoute, { allowAppFallback = true } = {}) {
   const userRes = await executeForgeRequest(
     `${label}:asUser`,
     () => api.asUser().requestConfluence(buildRoute())
@@ -49,7 +49,7 @@ export async function fetchConfluencePageStorage(pageId, options = {}) {
     };
   }
 
-  const res = await requestConfluenceWithFallback(
+  const res = await callConfluenceWithFallback(
     `confluence-page-v2(${id})`,
     () => route`/wiki/api/v2/pages/${id}?body-format=storage`,
     options
@@ -117,7 +117,7 @@ export async function searchConfluencePagesFallback({
   const excluded = excludePageIds instanceof Set ? excludePageIds : new Set(excludePageIds.map(String));
   const cql = buildConfluenceCql(issueKey, summary);
 
-  const res = await requestConfluenceWithFallback(
+  const res = await callConfluenceWithFallback(
     `confluence-cql(${issueKey})`,
     () => route`/wiki/rest/api/search?cql=${cql}&limit=${limit + excluded.size}`,
     { allowAppFallback }
