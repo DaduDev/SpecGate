@@ -220,3 +220,62 @@ test('DP-08: returns structured SCHEMA_VALIDATION_ERROR on empty or malformed di
   assert.equal(nullRes.ok, false);
   assert.equal(nullRes.error.code, 'SCHEMA_VALIDATION_ERROR');
 });
+
+test('DP-09: handles copied diffs with non-breaking spaces, leading indentation, and markdown fences', () => {
+  const baseDiff = [
+    'diff --git a/package-lock.json b/package-lock.json',
+    'index 1111111..2222222 100644',
+    '--- a/package-lock.json',
+    '+++ b/package-lock.json',
+    '@@ -1,2 +1,3 @@',
+    ' {',
+    '+  "lockfileVersion": 3,',
+    ' }',
+    'diff --git a/src/auth/login.js b/src/auth/login.js',
+    'index aaa1111..bbb2222 100644',
+    '--- a/src/auth/login.js',
+    '+++ b/src/auth/login.js',
+    '@@ -1,2 +1,4 @@',
+    ' export function login() {',
+    '+  const maxAttempts = 5;',
+    '+  return maxAttempts;',
+    ' }',
+  ].join('\n');
+
+  // 1. Indented second file after lockfile must NOT be swallowed into package-lock.json
+  const indentedSecond = baseDiff
+    .split('\n')
+    .map((line, i) => (i >= 8 ? `    ${line}` : line))
+    .join('\n');
+  const res1 = stageUnifiedDiff({ issueKey: 'KAN-5', diffText: indentedSecond });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.stagedDiff.files.length, 1);
+  assert.equal(res1.stagedDiff.files[0].filePath, 'src/auth/login.js');
+  assert.equal(res1.stagedDiff.files[0].addedLineCount, 2);
+  assert.deepEqual(res1.stagedDiff.strippedFiles, ['package-lock.json']);
+
+  // 2. Non-breaking spaces (`\u00a0`) from browser/chat copy
+  const nbspDiff = baseDiff.replace(/ /g, '\u00a0');
+  const res2 = stageUnifiedDiff({ issueKey: 'KAN-5', diffText: nbspDiff });
+  assert.equal(res2.ok, true);
+  assert.equal(res2.stagedDiff.files.length, 1);
+  assert.equal(res2.stagedDiff.files[0].filePath, 'src/auth/login.js');
+  assert.deepEqual(res2.stagedDiff.strippedFiles, ['package-lock.json']);
+
+  // 3. Uniformly indented diff
+  const uniformIndent = baseDiff
+    .split('\n')
+    .map((line) => `  ${line}`)
+    .join('\n');
+  const res3 = stageUnifiedDiff({ issueKey: 'KAN-5', diffText: uniformIndent });
+  assert.equal(res3.ok, true);
+  assert.equal(res3.stagedDiff.files.length, 1);
+  assert.equal(res3.stagedDiff.files[0].filePath, 'src/auth/login.js');
+
+  // 4. Wrapped in markdown ```diff fences
+  const fenced = `\`\`\`diff\n${baseDiff}\n\`\`\``;
+  const res4 = stageUnifiedDiff({ issueKey: 'KAN-5', diffText: fenced });
+  assert.equal(res4.ok, true);
+  assert.equal(res4.stagedDiff.files.length, 1);
+  assert.equal(res4.stagedDiff.files[0].filePath, 'src/auth/login.js');
+});

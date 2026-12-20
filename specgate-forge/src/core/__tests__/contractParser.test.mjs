@@ -351,3 +351,91 @@ test('CP-08: persists discoveryDiagnostics across saves, never infers unavailabi
   assert.equal(legacyDiag.confluenceAvailable, true);
   assert.equal(legacyDiag.confluenceBanner, null);
 });
+
+test('CP-09: parses Jira ADF paragraphs containing hardBreak headings and bullets', () => {
+  const mixedAdf = {
+    key: 'KAN-5',
+    fields: {
+      summary: 'Add rate limiting to login endpoint',
+      description: {
+        type: 'doc',
+        version: 1,
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'Acceptance Criteria:' },
+              { type: 'hardBreak' },
+              { type: 'text', text: '- Reject login requests after 5 failed attempts with HTTP 429.' },
+              { type: 'hardBreak' },
+              { type: 'text', text: '- Reset the failed-attempt counter after a successful login.' },
+              { type: 'hardBreak' },
+              { type: 'text', text: '- Log failed attempts without logging passwords.' },
+            ],
+          },
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: 'Edge Cases:' }],
+          },
+          {
+            type: 'bulletList',
+            content: [
+              {
+                type: 'listItem',
+                content: [
+                  {
+                    type: 'paragraph',
+                    content: [{ type: 'text', text: '[Edge Case] Missing X-Forwarded-For falls back to remoteAddress.' }],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'Out of Scope:' },
+              { type: 'hardBreak' },
+              { type: 'text', text: '- Do not modify registration endpoints.' },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const parsed = parseJiraIssue(mixedAdf);
+  assert.equal(parsed.rawItems.length, 5);
+  assert.deepEqual(
+    parsed.rawItems.map((item) => item.category),
+    ['requirement', 'requirement', 'requirement', 'edge_case', 'out_of_scope']
+  );
+
+  // Unheaded Jira issue with hardBreak bullets falls back cleanly to requirement items
+  const unheadedHardBreak = {
+    key: 'KAN-9',
+    fields: {
+      summary: 'Quick polish',
+      description: {
+        type: 'doc',
+        version: 1,
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: '- Trim trailing whitespace from emails.' },
+              { type: 'hardBreak' },
+              { type: 'text', text: '- Reject empty display names.' },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const unheaded = parseJiraIssue(unheadedHardBreak);
+  assert.equal(unheaded.rawItems.length, 2);
+  assert.deepEqual(
+    unheaded.rawItems.map((item) => item.category),
+    ['requirement', 'requirement']
+  );
+});

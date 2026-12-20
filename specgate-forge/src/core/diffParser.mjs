@@ -135,8 +135,59 @@ function parseHunkHeader(line) {
 }
 
 /**
+ * Normalizes pasted diff text quirks (non-breaking spaces, CRLF, accidental markdown fences,
+ * and uniform leading indentation from chat/terminal copies) without altering relative code indentation.
+ * @param {string} rawDiffText
+ * @returns {string}
+ */
+function normalizePastedDiffText(rawDiffText) {
+  let normalized = rawDiffText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\u00a0/g, ' ');
+
+  const trimmed = normalized.trim();
+  const fenceMatch = trimmed.match(/^```(?:diff|patch)?[ \t]*\n([\s\S]*?)\n```$/i);
+  if (fenceMatch) {
+    normalized = fenceMatch[1];
+  }
+
+  const lines = normalized.split('\n');
+  let minIndent = Infinity;
+  let firstNonEmpty = '';
+  for (const line of lines) {
+    if (!line.trim()) {
+      continue;
+    }
+    if (!firstNonEmpty) {
+      firstNonEmpty = line;
+    }
+    const indentMatch = line.match(/^[ \t]*/);
+    const indentLen = indentMatch ? indentMatch[0].length : 0;
+    if (indentLen < minIndent) {
+      minIndent = indentLen;
+    }
+  }
+
+  if (Number.isFinite(minIndent) && minIndent > 0 && firstNonEmpty) {
+    const dedentedFirst = firstNonEmpty.slice(minIndent);
+    if (
+      dedentedFirst.startsWith('diff --git ') ||
+      dedentedFirst.startsWith('--- ') ||
+      dedentedFirst.startsWith('+++ ') ||
+      dedentedFirst.startsWith('@@ ')
+    ) {
+      return lines.map((line) => (line.length >= minIndent ? line.slice(minIndent) : line.trimStart())).join('\n');
+    }
+  }
+
+  return normalized;
+}
+
+/**
  * Splits a unified diff string into raw file sections.
  * Supports both `diff --git ...` sections and standalone `--- ...` / `+++ ...` patches.
+ * Tolerates accidental leading spaces before structural header lines from copied blocks.
  * @param {string[]} lines
  * @returns {string[][]}
  */
@@ -146,15 +197,19 @@ function splitIntoFileSections(lines) {
   let inHunk = false;
   let oldRemaining = 0;
   let newRemaining = 0;
+  let sectionIndent = 0;
 
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
+    const rawLine = lines[i];
+    const trimmedLeft = rawLine.trimStart();
+    const leadingSpaces = rawLine.length - trimmedLeft.length;
 
-    if (line.startsWith('diff --git ')) {
+    if (trimmedLeft.startsWith('diff --git ')) {
       if (current.length > 0) {
         sections.push(current);
       }
-      current = [line];
+      sectionIndent = leadingSpaces;
+      current = [trimmedLeft];
       inHunk = false;
       oldRemaining = 0;
       newRemaining = 0;
@@ -164,22 +219,30 @@ function splitIntoFileSections(lines) {
     // Standalone patch without `diff --git`: start a new section when `--- ` is followed by `+++ ` outside a hunk.
     if (
       !inHunk &&
-      line.startsWith('--- ') &&
+      trimmedLeft.startsWith('--- ') &&
       i + 1 < lines.length &&
-      lines[i + 1].startsWith('+++ ') &&
-      current.some((prev) => prev.startsWith('@@ '))
+      lines[i + 1].trimStart().startsWith('+++ ') &&
+      current.some((prev) => prev.trimStart().startsWith('@@ '))
     ) {
       sections.push(current);
-      current = [line];
+      sectionIndent = leadingSpaces;
+      current = [trimmedLeft];
       continue;
     }
 
-    if (line.startsWith('@@ ')) {
-      const parsed = parseHunkHeader(line);
+    const line =
+      sectionIndent > 0 && rawLine.slice(0, sectionIndent).trim() === ''
+        ? rawLine.slice(sectionIndent)
+        : rawLine;
+    const headerCandidate = !inHunk ? trimmedLeft : line;
+    if (headerCandidate.startsWith('@@ ')) {
+      const parsed = parseHunkHeader(headerCandidate);
       if (parsed) {
         inHunk = true;
         oldRemaining = parsed.oldCount;
         newRemaining = parsed.newCount;
+        current.push(headerCandidate);
+        continue;
       }
     } else if (inHunk) {
       if (line.startsWith('+')) {
@@ -195,13 +258,26 @@ function splitIntoFileSections(lines) {
       if (oldRemaining === 0 && newRemaining === 0) {
         // Keep trailing "\ No newline at end of file" attached to the hunk if present next.
         const nextLine = lines[i + 1];
-        if (!nextLine || !nextLine.startsWith('\\')) {
+        if (!nextLine || !nextLine.trimStart().startsWith('\\')) {
           inHunk = false;
         }
       }
     }
 
-    current.push(line);
+    current.push(
+      !inHunk &&
+        (trimmedLeft.startsWith('--- ') ||
+          trimmedLeft.startsWith('+++ ') ||
+          trimmedLeft.startsWith('index ') ||
+          trimmedLeft.startsWith('new file mode ') ||
+          trimmedLeft.startsWith('deleted file mode ') ||
+          trimmedLeft.startsWith('rename from ') ||
+          trimmedLeft.startsWith('rename to ') ||
+          trimmedLeft.startsWith('GIT binary patch') ||
+          /^Binary files .+ differ$/.test(trimmedLeft))
+        ? trimmedLeft
+        : line
+    );
   }
 
   if (current.length > 0) {
@@ -470,7 +546,7 @@ export function parseUnifiedDiff(rawDiffText) {
     };
   }
 
-  const normalizedNewlines = rawDiffText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const normalizedNewlines = normalizePastedDiffText(rawDiffText);
   const lines = normalizedNewlines.split('\n');
 
   // Drop trailing empty line caused by final newline so hunk line counts remain exact.

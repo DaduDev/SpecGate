@@ -464,11 +464,57 @@ export function parseJiraIssue(jiraIssue) {
       }
 
       const text = extractTextFromAdfNode(node);
-      if (text) {
-        sectionParagraphs.push(text);
-        if (!sawRecognizedHeading) {
-          unheadedParagraphs.push(text);
+      if (!text) {
+        continue;
+      }
+
+      // Handle plain-text labels/bullets packed into a single ADF paragraph via hardBreak (`\n`).
+      if (text.includes('\n')) {
+        const subLines = text.split('\n');
+        for (const rawSubLine of subLines) {
+          const line = rawSubLine.trim();
+          if (!line) {
+            continue;
+          }
+
+          const mdHeadingMatch = line.match(/^#{1,6}\s+(.+)$/);
+          const boldLabelMatch = line.match(/^(?:\*\*|__)([^*_]+?):?(?:\*\*|__):?\s*$/);
+          const colonLabelMatch = line.match(/^([A-Za-z][A-Za-z\s-]{2,32}):\s*$/);
+          const candidateHeading =
+            mdHeadingMatch?.[1] || boldLabelMatch?.[1] || colonLabelMatch?.[1] || null;
+          if (candidateHeading) {
+            const mappedSub = mapHeadingToCategory(candidateHeading);
+            if (mappedSub) {
+              flushAdfSection();
+              activeSection = mappedSub;
+              sawRecognizedHeading = true;
+              continue;
+            }
+          }
+
+          const bulletMatch = line.match(/^(?:[-*•]|\d+[.)]|\[\s?[xX ]?\])\s+(.+)$/);
+          if (bulletMatch) {
+            const itemText = bulletMatch[1].trim();
+            if (itemText) {
+              sectionListItems.push(itemText);
+              if (!sawRecognizedHeading) {
+                unheadedListItems.push(itemText);
+              }
+            }
+            continue;
+          }
+
+          sectionParagraphs.push(line);
+          if (!sawRecognizedHeading) {
+            unheadedParagraphs.push(line);
+          }
         }
+        continue;
+      }
+
+      sectionParagraphs.push(text);
+      if (!sawRecognizedHeading) {
+        unheadedParagraphs.push(text);
       }
       continue;
     }

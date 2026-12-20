@@ -1,8 +1,46 @@
 # SpecGate
 
-**SpecGate** is a **100% Pure Forge (`Runs on Atlassian`)** Jira Issue Panel (`jira:issuePanel`, `render: native`), Rovo Agent (**SpecGate Auditor**), and Forge MCP server (`rovo:mcp`) that turns any Jira issue into a deterministic specification-to-code verification gate.
+**SpecGate** is a **100% Pure Forge (`Runs on Atlassian`)** Jira Issue Panel (`jira:issuePanel`, `render: native`), Rovo Agent (**SpecGate Auditor**), Forge MCP server (`rovo:mcp`), and HMAC-authenticated Bitbucket Cloud Pipelines static web trigger that turns any Jira issue into a deterministic specification-to-code verification gate.
 
 > **SpecGate doesn't just review what developers wrote. It verifies whether what they delivered matches what the team agreed to build.**
+
+```mermaid
+flowchart LR
+    subgraph Sources["Spec Sources (Zero LLM)"]
+        J["Jira Issue (ADF)"]
+        C["Confluence PRD / ADR (XHTML)"]
+        TWG["Teamwork Graph + CQL Fallback"]
+    end
+
+    subgraph Inputs["Diff Inputs (Unified Pipeline)"]
+        M["Manual Paste / Demo Scenario"]
+        MCP["IDE via Forge MCP (stage-diff)"]
+        BB["Bitbucket Pipelines (HMAC-SHA256)"]
+    end
+
+    subgraph Forge["100% Runs on Atlassian (Zero Egress)"]
+        SC["Versioned Spec Contract"]
+        WT["Static Web Trigger (v2) + KVS Secret Store"]
+        DS["Sanitized Staged Diff (180 KiB cap)"]
+        RV["Rovo Agent / IDE MCP Verdicts"]
+        EV["Deterministic Evidence Validator"]
+        SO["Human Sign-Off + SHA-256 Receipt"]
+    end
+
+    J & C & TWG --> SC
+    BB --> WT --> DS
+    M & MCP --> DS
+    SC & DS --> RV --> EV --> SO --> J
+```
+
+---
+
+## Live Proof: Catching a Real AI Hallucination
+
+In a live end-to-end Rovo audit (`origin: rovo`, **15/15 items** extracted from Jira + Confluence on `KAN-4`), SpecGate didn't just summarize the diff:
+- **`CON-5`** (*"Use Node built-in `node:crypto` primitives only"*): **Rovo proposed `Satisfied`** → SpecGate's deterministic backend validator checked the citation verbatim against added (`+`) diff lines and **automatically downgraded it to `Unverified Evidence (Citation Downgraded)`**.
+- **`CON-6`** (*"Never log raw bearer tokens, refresh secrets, or private signing keys"*): Caught a sneaky `console.log` leaking `password` with **`Conflict (Citation Verified)`** and a backend-computed line number.
+- **12 missing requirements** were flagged **`Drifted (absence, human to confirm)`** and **`OOS-1`** was marked **`Satisfied (no changes detected, human to confirm)`** — **zero false greens**.
 
 ---
 
@@ -100,30 +138,35 @@ SpecGate is **100% Forge-native (`Runs on Atlassian` eligible)**:
 │   ├── spec.md                      # Data contracts & acceptance criteria (AC1-AC28)
 │   ├── plan.md                      # Verified platform facts, KVS schema & test matrix
 │   └── tasks.md                     # Phased execution log
-└── specgate-forge/
-    ├── manifest.yml                 # Frozen production scopes, panel, Rovo agent, MCP & actions
-    └── src/
-        ├── index.js                 # Forge entrypoint (panel-resolver + 5 actions)
-        ├── core/                    # Pure ESM domain logic (zero @forge/* imports)
-        │   ├── contractParser.mjs
-        │   ├── demoScenario.mjs
-        │   ├── diffParser.mjs
-        │   ├── evidenceValidator.mjs
-        │   ├── kvsGuard.mjs
-        │   ├── payloadParser.mjs
-        │   ├── traceabilityFormatter.mjs
-        │   ├── verificationReceipt.mjs
-        │   ├── __fixtures__/        # Captured Jira ADF & Confluence XHTML fixtures
-        │   └── __tests__/           # node --test unit suites
-        ├── forge/                   # Thin Forge runtime adapters
-        │   ├── clients/             # jiraClient.js, confluenceClient.js, twgClient.js
-        │   ├── handlers/            # resolvers.js, rovoActions.js
-        │   ├── services/            # auditService.js
-        │   ├── storage/             # kvsStore.js
-        │   └── __tests__/           # Service concurrency & reliability tests
-        └── frontend/                # UI Kit (render: native) Jira Issue Panel
-            ├── index.jsx            # Root panel, 5s/3m polling & manual Refresh
-            └── components/          # ContractSection, DiffSection, AuditSection, SignOffSection
+├── scripts/
+│   └── specgate-bitbucket-pipeline.py # Zero-dep Python HMAC-SHA256 pipeline producer
+├── specgate-forge/
+│   ├── manifest.yml                 # Frozen scopes, panel, Rovo agent, MCP, actions & static webtrigger
+│   └── src/
+│       ├── index.js                 # Forge entrypoint (panel-resolver, 5 actions & bb-pipeline-ingest)
+│       ├── core/                    # Pure ESM domain logic (zero @forge/* imports)
+│       │   ├── auditOverview.mjs
+│       │   ├── bitbucketPipeline.mjs
+│       │   ├── bitbucketPush.mjs
+│       │   ├── contractParser.mjs
+│       │   ├── demoScenario.mjs
+│       │   ├── diffParser.mjs
+│       │   ├── evidenceValidator.mjs
+│       │   ├── kvsGuard.mjs
+│       │   ├── payloadParser.mjs
+│       │   ├── traceabilityFormatter.mjs
+│       │   ├── verificationReceipt.mjs
+│       │   ├── __fixtures__/        # Captured Jira ADF & Confluence XHTML fixtures
+│       │   └── __tests__/           # node --test unit suites (60/60 passing)
+│       ├── forge/                   # Thin Forge runtime adapters
+│       │   ├── clients/             # jiraClient.js, confluenceClient.js, twgClient.js, bitbucketClient.js
+│       │   ├── handlers/            # resolvers.js, rovoActions.js, bitbucketPipelineWebTrigger.js
+│       │   ├── services/            # auditService.js, bitbucketPipelineIngestService.js, bitbucketPushService.js
+│       │   ├── storage/             # kvsStore.js (KVS + encrypted Secret Store)
+│       │   └── __tests__/           # Service concurrency, security & V6 ingestion tests
+│       └── frontend/                # UI Kit (render: native) Jira Issue Panel
+│           ├── index.jsx            # Root panel, 5s/3m polling & manual Refresh
+│           └── components/          # Contract, Diff, RepositoryActivity, Audit & SignOff sections
 ```
 
 ---
@@ -167,7 +210,7 @@ SpecGate is **100% Forge-native (`Runs on Atlassian` eligible)**:
 
 ```powershell
 Set-Location specgate-forge
-node --test src/core/__tests__/*.test.mjs src/forge/__tests__/*.test.mjs
+npm test    # 60/60 passing (core, service, concurrency & V6 pipeline suites)
 npm run lint
 forge lint
 ```

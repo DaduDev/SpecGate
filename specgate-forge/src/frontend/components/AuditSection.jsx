@@ -327,14 +327,16 @@ export const AuditSection = ({
           </SectionMessage>
         )}
 
-        <Box xcss={hintBoxStyle}>
-          <Text>
-            <Strong>Rovo not responding?</Strong> Click <Strong>Load Demo Scenario</Strong> to
-            run an instant end-to-end deterministic audit on {issueKey || 'this issue'}, or push a
-            diff and call <Code>submit-verification</Code> from your IDE via Forge MCP and click{' '}
-            <Strong>Refresh</Strong>.
-          </Text>
-        </Box>
+        {rovoEnabled !== false && (
+          <Box xcss={hintBoxStyle}>
+            <Text>
+              <Strong>Rovo not responding?</Strong> Click <Strong>Load Demo Scenario</Strong> to
+              run an instant end-to-end deterministic audit on {issueKey || 'this issue'}, or push a
+              diff and call <Code>submit-verification</Code> from your IDE via Forge MCP and click{' '}
+              <Strong>Refresh</Strong>.
+            </Text>
+          </Box>
+        )}
 
         {!auditReport ? (
           <EmptyState

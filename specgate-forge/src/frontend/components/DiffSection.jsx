@@ -60,6 +60,7 @@ export const DiffSection = ({
   const [showPasteForm, setShowPasteForm] = useState(false);
   const [localError, setLocalError] = useState(null);
   const [stageNotice, setStageNotice] = useState(null);
+  const [emptyStageWarning, setEmptyStageWarning] = useState(null);
 
   const files = Array.isArray(stagedDiff?.files) ? stagedDiff.files : [];
   const strippedFiles = Array.isArray(stagedDiff?.strippedFiles) ? stagedDiff.strippedFiles : [];
@@ -81,13 +82,24 @@ export const DiffSection = ({
     }
     setLocalError(null);
     setStageNotice(null);
+    setEmptyStageWarning(null);
     const res = await onStageDiff(rawDiffText);
     if (res?.ok) {
-      setStageNotice(
-        `Staged ${res.summary?.files?.length ?? 0} file(s) (${res.summary?.storedBytes ?? 0} UTF-8 B).`
-      );
-      setRawDiffText('');
-      setShowPasteForm(false);
+      const stagedCount = res.summary?.files?.length ?? 0;
+      const stripped = Array.isArray(res.summary?.strippedFiles) ? res.summary.strippedFiles : [];
+      if (stagedCount === 0) {
+        setEmptyStageWarning(
+          stripped.length > 0
+            ? `0 reviewable code files remained after stripping ${stripped.join(', ')}. Make sure your diff includes non-lockfile code changes with valid unified diff headers.`
+            : '0 reviewable code files were parsed from this diff.'
+        );
+      } else {
+        setStageNotice(
+          `Staged ${stagedCount} file(s) (${res.summary?.storedBytes ?? 0} UTF-8 B).`
+        );
+        setRawDiffText('');
+        setShowPasteForm(false);
+      }
     }
   };
 
@@ -157,6 +169,18 @@ export const DiffSection = ({
           </SectionMessage>
         )}
 
+        {(emptyStageWarning || (stagedDiff && files.length === 0)) && (
+          <SectionMessage
+            appearance="warning"
+            title="No reviewable code files in staged diff"
+          >
+            <Text>
+              {emptyStageWarning ||
+                'All changed files were stripped (lockfiles/binaries/minified bloat), so Rovo will see an empty diff until you stage code changes.'}
+            </Text>
+          </SectionMessage>
+        )}
+
         {localError && (
           <SectionMessage appearance="error" title="Diff input error">
             <Text>{localError}</Text>
@@ -193,7 +217,7 @@ export const DiffSection = ({
           </Text>
         )}
 
-        {(showPasteForm || !stagedDiff) && (
+        {(showPasteForm || !stagedDiff || files.length === 0) && (
           <Stack space="space.100">
             <Label labelFor="manual-diff-textarea">Unified Git Diff (Manual Paste)</Label>
             <TextArea
