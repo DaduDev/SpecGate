@@ -27,3 +27,7 @@ Thumbs.db
 # IDE
 .idea/
 .vscode/
+
+# Local-only docs and assets (excluded from GitHub)
+docs/
+images/

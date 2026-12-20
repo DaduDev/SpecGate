@@ -71,7 +71,7 @@ SpecGate solves this differently:
 - Persists `discoveryDiagnostics` on the contract so **Jira-only installations** retain a clear non-blocking warning banner across panel reloads—without falsely warning when Confluence is connected and simply has no matching pages.
 
 ### 2. Unified Diff Staging & Hygiene
-- Accepts diffs from **Manual Paste**, **Load Demo Scenario**, external IDE via **Forge MCP (`stage-diff`)**, or **Bitbucket Cloud Pipelines** (Stage 1: signed `feature/*` diffs sent to SpecGate's static Forge Web Trigger, `source: 'bitbucket_pipeline'`; native Forge `avi:bitbucket:push:repository` triggers are not active on this app ID). See [docs/bitbucket-pipelines-setup.md](./docs/bitbucket-pipelines-setup.md).
+- Accepts diffs from **Manual Paste**, **Load Demo Scenario**, external IDE via **Forge MCP (`stage-diff`)**, or **Bitbucket Cloud Pipelines** (Stage 1: signed `feature/*` diffs sent to SpecGate's static Forge Web Trigger, `source: 'bitbucket_pipeline'`; native Forge `avi:bitbucket:push:repository` triggers are not active on this app ID). See `bitbucket-pipelines.yml` and `scripts/specgate-bitbucket-pipeline.py`.
 - Strips lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `go.sum`, etc.), binary patches, and minified/single-line bloat.
 - Enforces a **180 KiB** (`184,320` UTF-8 bytes) Forge KVS storage cap with a **200 KiB** pre-write guard under Forge's 240 KiB per-value limit.
 - Exposes a single-shot **~15 KiB** agent-facing diff view (`get-staged-diff`) with explicit `truncated` and `omittedFiles` reporting. **Large diffs can have omitted files**; requirements depending on omitted files are surfaced as `Unverified Evidence`, never `Drifted`.
@@ -128,11 +128,9 @@ SpecGate is **100% Forge-native (`Runs on Atlassian` eligible)**:
 
 ```text
 ├── README.md
-├── docs/
-│   ├── bitbucket-pipelines-setup.md # Stage 1 Bitbucket Pipelines -> static web trigger setup
-│   ├── demo-script.md               # 3-minute hackathon demo narrative
-│   ├── devpost-submission.md        # Judge-focused Devpost description draft
-│   └── fresh-site-qa-checklist.md   # Manual Phase 5.2 clean-site QA runbook
+├── bitbucket-pipelines.yml
+├── examples/
+│   └── bitbucket-pipelines.yml
 ├── specs/
 │   ├── constitution.md              # Immutable architectural & security rules
 │   ├── spec.md                      # Data contracts & acceptance criteria (AC1-AC28)
